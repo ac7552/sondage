@@ -21,7 +21,10 @@ const fellow = { id: 1, age_recipient: null };
 // keeps the older tests' journey; e2e-sitting.mjs runs with none, the first version.
 const FEATURE_NAMES = ["intake", "ten_by_ten", "stages", "timeline", "journal", "matching", "safety_copies", "heirs", "sealed_capsules", "recordings_vault", "device_check", "room_checklist", "record_video"];
 const features = (process.env.SONDAGE_FEATURES ?? "all") === "all" ? FEATURE_NAMES : process.env.SONDAGE_FEATURES.split(",").filter(Boolean);
-const sittingMinutes = +(process.env.SITTING_MINUTES || 60);
+// Sides of a Sitting, like a cassette: 22 minutes each, two sides (short for tests).
+const sideMinutes = +(process.env.SIDE_MINUTES || 22);
+const sides = +(process.env.SIDES || 2);
+const sittingMinutes = sideMinutes * sides;
 const sittingsReported = [];
 const meeting = { id: 1, title: "Life history interview with Eleanor Ruiz", media_type: process.env.MEDIA || "video", status: "scheduled", scheduled_at: new Date(Date.now() + 3600e3).toISOString() };
 const tokens = new Map(); // token -> "fellow" | "heir"
@@ -125,7 +128,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v1/me") {
     return json(res, 200, {
       user: { id: 3, name: users.fellow.name, email: users.fellow.email, role: "fellow" },
-      features, sitting: { minutes: sittingMinutes }, storage: { dropbox_app_key: process.env.DROPBOX_APP_KEY || null },
+      features, sitting: { minutes: sittingMinutes, side_minutes: sideMinutes, sides }, storage: { dropbox_app_key: process.env.DROPBOX_APP_KEY || null },
       fellow: { id: 1, name: users.fellow.name, stage: "interview", season: { key: "2027-ruiz-eleanor", given_name: "Eleanor", surname: "Ruiz", convocation_year: 2027 }, signing_public_key: users.fellow.signing_public_key, age_recipient: fellow.age_recipient,
         safety_contacts: safety.contacts.map(({ id, name, email, role, heir }) => ({ id, name, email, role, heir: !!heir })), pending_recovery_id: safety.recoveries.find((r) => r.status === "pending")?.id || null,
         historian: hist.matched?.name || null, journal_prompts_waiting: waitingPrompts().length, next_journal_prompt: waitingPrompts()[0] || null, journal_entries_count: jr.entries.length,
@@ -301,7 +304,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/room") {
     const ice = iceFor(2);
     let html = fs.readFileSync(new URL("./room.html", import.meta.url), "utf8").replace('data-media-type="audio"', `data-media-type="${meeting.media_type}"`)
-      .replace('data-ice-servers="[]"', `data-ice-servers="${JSON.stringify(ice.ice_servers).replace(/"/g, "&quot;")}" data-relay-only="${ice.relay_only}" data-features="${features.join(",")}" data-minutes="${sittingMinutes}"`);
+      .replace('data-ice-servers="[]"', `data-ice-servers="${JSON.stringify(ice.ice_servers).replace(/"/g, "&quot;")}" data-relay-only="${ice.relay_only}" data-features="${features.join(",")}" data-minutes="${sittingMinutes}" data-side-minutes="${sideMinutes}" data-sides="${sides}"`);
     if (meeting.media_type === "video") html = html.replace('class="stage audio-only"', 'class="stage "');
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return res.end(html);

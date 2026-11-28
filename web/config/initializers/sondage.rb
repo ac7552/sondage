@@ -16,8 +16,12 @@ Rails.application.config.x.desktop_downloads = {
   windows: ENV.fetch("DESKTOP_WINDOWS_URL", "#{desktop_base}/Sondage-windows.exe"),
   linux: ENV.fetch("DESKTOP_LINUX_URL", "#{desktop_base}/Sondage-linux.AppImage")
 }
-# How long a Sitting's countdown runs, in minutes. Stephen's first version: an hour.
-Rails.application.config.x.sitting_minutes = ENV.fetch("SITTING_MINUTES", 60).to_i
+# A Sitting is made like a cassette (or an LP): sides of up to 22 minutes each, with a
+# pause between. Stephen's first version: two sides. SIDE_MINUTES can be shortened
+# for a demo or a test (it may be a fraction, e.g. 0.25 for fifteen seconds).
+Rails.application.config.x.side_minutes = ENV.fetch("SIDE_MINUTES", 22).to_f
+Rails.application.config.x.sides = ENV.fetch("SIDES", 2).to_i.clamp(1, 4)
+Rails.application.config.x.sitting_minutes = Rails.application.config.x.side_minutes * Rails.application.config.x.sides
 
 # The Dropbox app the desktop app connects with (a public "app key", not a secret).
 # Each Senior Fellow connects their own Dropbox; Sondage holds no token.

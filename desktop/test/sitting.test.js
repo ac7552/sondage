@@ -3,15 +3,21 @@ import assert from "node:assert/strict";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { sittingNames, writeMaster, sittingRecord, fileSitting, sha512File, audioSegments, pad2 } from "../src/core/sitting.js";
+import { sittingNames, writeMaster, sittingRecord, fileSitting, sha512File, audioSegments, pad2, groupSides, joinChunks, sideLetter } from "../src/core/sitting.js";
+import { detectSyncFolders, syncedBy } from "../src/core/syncfolders.js";
 import { parseWavHeader } from "../src/core/wav.js";
 
-test("names follow Stephen's example exactly", () => {
+test("names follow Stephen's pattern, one master per side", () => {
   const n = sittingNames({ seasonKey: "2027-alvarez-maria", sitting: 3, date: "2027-02-02" });
-  assert.equal(n.master, "2027-alvarez-maria_sitting-03_master_2027-02-02.wav");
+  assert.equal(n.master(1), "2027-alvarez-maria_sitting-03_master-side-a_2027-02-02.wav");
+  assert.equal(n.master(2), "2027-alvarez-maria_sitting-03_master-side-b_2027-02-02.wav");
+  assert.equal(n.video(1, "senior-fellow"), "2027-alvarez-maria_sitting-03_video-senior-fellow-side-a_2027-02-02.webm");
+  assert.equal(n.video(2, "scholar", 2), "2027-alvarez-maria_sitting-03_video-scholar-side-b-2_2027-02-02.webm");
   assert.equal(n.record, "2027-alvarez-maria_sitting-03_sitting-record_2027-02-02.json");
   assert.equal(n.folder.join("/"), "sondage-archive/2027-alvarez-maria/v1/content/03-sittings/sitting-03");
-  for (const name of [n.master, n.record, ...n.folder]) assert.match(name, /^[a-z0-9_.-]+$/);
+  for (const name of [n.master(1), n.video(1, "scholar"), n.record, ...n.folder]) assert.match(name, /^[a-z0-9_.-]+$/);
+  assert.throws(() => n.video(1, "someone"), /Not a person/);
+  assert.equal(sideLetter(2), "b");
 });
 
 test("a missing or malformed Season, or a bad Sitting number, is refused", () => {
@@ -57,8 +63,8 @@ test("a Scholar recorded at another rate is converted; the Senior Fellow never i
   const m = await writeMaster({ fellowTracks: [fellow], scholarTracks: [scholar], chunkFile: (_t, c) => c.file, outFile: path.join(dir, "m.wav") });
   assert.equal(m.frames, 960);
   assert.equal(m.scholarResampledFrom, 24000);
-  const rec = sittingRecord({ seasonKey: "2027-alvarez-maria", sitting: 3, names: sittingNames({ seasonKey: "2027-alvarez-maria", sitting: 3, date: "2027-02-02" }), startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", master: m });
-  assert.match(rec.audio.note, /converted from 24000 Hz/);
+  const rec = sittingRecord({ seasonKey: "2027-alvarez-maria", sitting: 3, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", sides: [{ side: 1, masterName: "m.wav", master: m }] });
+  assert.match(rec.sides[0].audio.note, /converted from 24000 Hz/);
 });
 
 test("segments are ordered, and filing never overwrites a different master", async () => {
@@ -74,16 +80,98 @@ test("segments are ordered, and filing never overwrites a different master", asy
   const fellow = track("fellow-audio", "fellow", 48000, [{ length: 100, file: await stage(dir, "f", Array(100).fill(0.1)) }]);
   const master = await writeMaster({ fellowTracks: [fellow], scholarTracks: [], chunkFile: (_t, c) => c.file, outFile: path.join(dir, "m.wav") });
   const names = sittingNames({ seasonKey: "2027-alvarez-maria", sitting: 1, date: "2027-02-02" });
-  const record = sittingRecord({ seasonKey: "2027-alvarez-maria", sitting: 1, names, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", master });
+  const record = sittingRecord({ seasonKey: "2027-alvarez-maria", sitting: 1, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", sides: [{ side: 1, masterName: names.master(1), master }] });
   const root = path.join(dir, "vault");
-  const placed = await fileSitting({ root, names, masterFile: path.join(dir, "m.wav"), record });
-  assert.equal(placed.master, path.join(root, "sondage-archive/2027-alvarez-maria/v1/content/03-sittings/sitting-01/2027-alvarez-maria_sitting-01_master_2027-02-02.wav"));
+  const files = [{ src: path.join(dir, "m.wav"), name: names.master(1), sha512: master.sha512 }];
+  const placed = await fileSitting({ root, names, files, record });
+  const where = placed.files[names.master(1)];
+  assert.equal(where, path.join(root, "sondage-archive/2027-alvarez-maria/v1/content/03-sittings/sitting-01/2027-alvarez-maria_sitting-01_master-side-a_2027-02-02.wav"));
   const saved = JSON.parse(await fsp.readFile(placed.record, "utf8"));
-  assert.equal(saved.sha512, await sha512File(placed.master));
+  assert.equal(saved.sides[0].sha512, await sha512File(where));
   assert.equal(saved.duration_seconds, +(100 / 48000).toFixed(3));
   assert.equal(saved.channels["1 (left)"], "Senior Fellow");
 
-  await fileSitting({ root, names, masterFile: path.join(dir, "m.wav"), record }); // same again: fine
+  await fileSitting({ root, names, files, record }); // same again: fine
   const other = await writeMaster({ fellowTracks: [track("fellow-audio", "fellow", 48000, [{ length: 100, file: await stage(dir, "g", Array(100).fill(0.9)) }])], scholarTracks: [], chunkFile: (_t, c) => c.file, outFile: path.join(dir, "m2.wav") });
-  await assert.rejects(fileSitting({ root, names, masterFile: path.join(dir, "m2.wav"), record: { ...record, sha512: other.sha512 } }), /already exists with different contents/);
+  await assert.rejects(fileSitting({ root, names, files: [{ src: path.join(dir, "m2.wav"), name: names.master(1), sha512: other.sha512 }], record }), /already exists with different contents/);
+});
+
+test("tracks are sorted into sides; one from before sides counts as Side A", () => {
+  const t = (id, role, kind, side, n = 1) => ({ id, role, kind, info: side ? { side } : {}, chunks: Array(n).fill({}) });
+  const sides = groupSides({
+    a: t("fellow-audio", "fellow", "audio", 1),
+    b: t("historian-audio", "historian", "audio", 1),
+    c: t("fellow-video", "fellow", "video", 1),
+    d: t("call-video-1", "historian", "video", 1),
+    e: t("fellow-audio-2", "fellow", "audio", 2),
+    f: t("historian-audio-2", "historian", "audio", 2),
+    g: t("call-video-3", "historian", "video", 2),
+    h: t("call-video-2", "historian", "video", 2),
+    i: t("fellow-audio-old", "fellow", "audio", null),
+    j: t("fellow-video-2", "fellow", "video", 2, 0), // nothing recorded: left out
+  });
+  assert.deepEqual(sides.map((s) => s.side), [1, 2]);
+  assert.deepEqual(sides[0].fellowAudio.map((x) => x.id), ["fellow-audio", "fellow-audio-old"]);
+  assert.deepEqual(sides[0].scholarVideo.map((x) => x.id), ["call-video-1"]);
+  assert.deepEqual(sides[1].scholarVideo.map((x) => x.id), ["call-video-2", "call-video-3"]);
+  assert.equal(sides[1].fellowVideo.length, 0);
+});
+
+test("a video's pieces are joined back into one file, with its SHA-512", async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "sitting-"));
+  const parts = [];
+  for (const [i, text] of ["head", "middle", "end"].entries()) {
+    parts.push(path.join(dir, `p${i}`));
+    await fsp.writeFile(parts[i], text);
+  }
+  const out = path.join(dir, "v.webm");
+  const j = await joinChunks(parts, out);
+  assert.equal(await fsp.readFile(out, "utf8"), "headmiddleend");
+  assert.equal(j.bytes, 13);
+  assert.equal(j.sha512, await sha512File(out));
+});
+
+test("the record covers both sides, their videos, and the whole Sitting", () => {
+  const m = (secs, sha) => ({ durationSeconds: secs, sha512: sha, sampleRate: 48000, hasScholar: true, scholarResampledFrom: null });
+  const r = sittingRecord({
+    seasonKey: "2027-alvarez-maria", sitting: 3, sideMinutes: 22,
+    startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:50:00Z",
+    sides: [
+      { side: 1, masterName: "a.wav", master: m(1320, "aa"), startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:22:00Z", videos: [{ name: "fa.webm", who: "senior-fellow", sha512: "f1", bytes: 10, source: "camera" }, { name: "sa.webm", who: "scholar", sha512: "s1", bytes: 9, source: "call" }] },
+      { side: 2, masterName: "b.wav", master: m(1300, "bb"), startedAt: "2027-02-02T19:27:00Z", endedAt: "2027-02-02T19:48:40Z" },
+    ],
+  });
+  assert.equal(r.duration_seconds, 2620);
+  assert.match(r.format, /2 sides of up to 22 minutes/);
+  assert.deepEqual(r.sides.map((s) => [s.side, s.master_file, s.sha512]), [["Side A", "a.wav", "aa"], ["Side B", "b.wav", "bb"]]);
+  assert.equal(r.sides[0].video[1].who, "Certified Legacy Scholar");
+  assert.match(r.sides[0].video[1].how, /during the call/);
+  assert.deepEqual(r.sides[1].video, []);
+});
+
+test("Google Drive, Dropbox and iCloud folders are found where their apps put them", () => {
+  const home = "/Users/eleanor";
+  const dirs = new Set([
+    `${home}/Library/CloudStorage`,
+    `${home}/Library/CloudStorage/GoogleDrive-eleanor@gmail.com`,
+    `${home}/Library/CloudStorage/GoogleDrive-eleanor@gmail.com/My Drive`,
+    `${home}/Library/CloudStorage/GoogleDrive-eleanor@gmail.com/Shared drives`,
+    `${home}/Library/CloudStorage/Dropbox`,
+    `${home}/Library/Mobile Documents/com~apple~CloudDocs`,
+  ]);
+  const io = {
+    isDir: (p) => dirs.has(p),
+    list: (p) => [...dirs].filter((d) => path.dirname(d) === p).map((d) => path.basename(d)),
+  };
+  const found = detectSyncFolders({ home, platform: "darwin", io });
+  assert.deepEqual(found.map((f) => f.label), ["Google Drive", "Dropbox", "iCloud Drive"]);
+  assert.equal(found[0].path, `${home}/Library/CloudStorage/GoogleDrive-eleanor@gmail.com/My Drive`);
+  assert.equal(syncedBy(`${found[0].path}/vault`, found).label, "Google Drive");
+  assert.equal(syncedBy(`${home}/Desktop/vault`, found), null);
+  assert.equal(syncedBy(`${home}/Library/CloudStorage/Dropbox-other/vault`, found), null);
+  assert.deepEqual(detectSyncFolders({ home, platform: "darwin", io: { isDir: () => false, list: () => [] } }), []);
+  // The older layout: ~/Google Drive/My Drive is offered once, as the inner folder.
+  const old = new Set([`${home}/Google Drive`, `${home}/Google Drive/My Drive`]);
+  const linux = detectSyncFolders({ home, platform: "linux", io: { isDir: (p) => old.has(p), list: () => [] } });
+  assert.deepEqual(linux.map((f) => f.path), [`${home}/Google Drive/My Drive`]);
 });

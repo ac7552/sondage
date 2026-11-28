@@ -75,9 +75,16 @@ jobs:
         env:
           CHROME: /usr/bin/google-chrome
         run: |
-          SONDAGE_FEATURES= SITTING_MINUTES=1 DROPBOX_APP_KEY=test-app-key node server.mjs > server-sitting.log 2>&1 &
+          SONDAGE_FEATURES= SIDE_MINUTES=0.25 DROPBOX_APP_KEY=test-app-key node server.mjs > server-sitting.log 2>&1 &
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
           xvfb-run -a node e2e-sitting.mjs
+          kill %1
+      - name: First version - Sittings kept in a Google Drive folder
+        working-directory: e2e
+        run: |
+          SONDAGE_FEATURES= node server.mjs > server-folder.log 2>&1 &
+          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
+          xvfb-run -a node e2e-folder.mjs
           kill %1
       - name: Every feature on - interview, recovery on a new computer, and an heir
         working-directory: e2e

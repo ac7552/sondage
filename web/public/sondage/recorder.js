@@ -212,8 +212,9 @@ export class RawAudioRecorder {
 // Video is recorded locally too. It has to be compressed to be a practical size,
 // so the manifest labels it as compressed; the WAV audio stays the master record.
 export class LocalVideoRecorder {
-  constructor(stream, { onChunk, chunkSeconds = CHUNK_SECONDS } = {}) {
+  constructor(stream, { onChunk, chunkSeconds = CHUNK_SECONDS, videoBitsPerSecond = 8_000_000 } = {}) {
     const videoTrack = stream.getVideoTracks()[0];
+    this.videoBitsPerSecond = videoBitsPerSecond;
     this.stream = new MediaStream([videoTrack]);
     this.track = videoTrack;
     this.onChunk = onChunk;
@@ -227,7 +228,7 @@ export class LocalVideoRecorder {
   start() {
     this.recorder = new MediaRecorder(this.stream, {
       mimeType: this.mimeType,
-      videoBitsPerSecond: 8_000_000,
+      videoBitsPerSecond: this.videoBitsPerSecond,
     });
     this.recorder.ondataavailable = (e) => {
       if (!e.data || e.data.size === 0) return;

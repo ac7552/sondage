@@ -142,6 +142,8 @@ export class RecordingSession {
       bytes: t.chunks.reduce((n, c) => n + c.byteLength, 0),
       link: t.link,
       ended: !!t.ended,
+      side: t.info?.side ?? null,
+      seconds: t.kind === "audio" && t.info?.sampleRate ? t.chunks.reduce((n, c) => n + (c.sampleCount || 0), 0) / t.info.sampleRate : null,
     }));
   }
 

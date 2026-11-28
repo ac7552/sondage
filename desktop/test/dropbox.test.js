@@ -137,3 +137,9 @@ test("a full Dropbox is reported plainly, and nothing is overwritten", async () 
   const dbx = new Dropbox({ appKey: "k", refreshToken: "r", fetchImpl, wait: async () => {} });
   await assert.rejects(dbx.upload(await tempFile(Buffer.from("x")), "/vault/m.wav"), (err) => err.full === true && /full/.test(err.message));
 });
+
+test("with video, a Sitting takes more room", () => {
+  // 44 minutes: about 1 GB of raw audio, plus about 1.65 GB of video at 5 Mbit/s.
+  assert.ok(Math.abs(bytesPerSitting(44, 48000, 5) - (bytesPerSitting(44) + 44 * 60 * 625000)) < 10);
+  assert.equal(sittingsThatFit(15e9, 44, 5), 5); // a free 15 GB Google account
+});

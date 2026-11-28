@@ -81,9 +81,11 @@ export async function contentHash(file) {
 // ---------------------------------------------------------------- room for Sittings
 
 // Roughly how big one Sitting's files are: two channels of 32-bit samples at 48 kHz,
-// plus a little for the header and the Sitting record.
-export function bytesPerSitting(minutes, sampleRate = 48000) {
-  return Math.ceil(minutes * 60 * sampleRate * 2 * 4 + 64 * 1024);
+// plus a little for the header and the Sitting record. With video, both cameras
+// (about 3 and 2 megabits a second) on top.
+export const VIDEO_MBPS = 5;
+export function bytesPerSitting(minutes, sampleRate = 48000, videoMbps = 0) {
+  return Math.ceil(minutes * 60 * (sampleRate * 2 * 4 + (videoMbps * 1e6) / 8) + 64 * 1024);
 }
 
 // Dropbox's answer to "how much space is used and allowed", as plain numbers.
@@ -99,8 +101,8 @@ export function freeSpace(usage) {
 }
 
 // How many more Sittings fit, rounded down.
-export function sittingsThatFit(free, minutes) {
-  return Math.floor(free / bytesPerSitting(minutes));
+export function sittingsThatFit(free, minutes, videoMbps = 0) {
+  return Math.floor(free / bytesPerSitting(minutes, 48000, videoMbps));
 }
 
 // ---------------------------------------------------------------- the client

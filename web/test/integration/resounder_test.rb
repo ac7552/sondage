@@ -41,6 +41,8 @@ class ResounderTest < ActionDispatch::IntegrationTest
       body = response.parsed_body
       assert_equal [ "journal" ], body["features"]
       assert_equal Rails.configuration.x.sitting_minutes, body.dig("sitting", "minutes")
+      assert_equal 22.0, body.dig("sitting", "side_minutes")
+      assert_equal 2, body.dig("sitting", "sides")
       assert_equal "2027-nunez-de-la-cruz-maria", body.dig("fellow", "season", "key")
       assert_equal 1, body.dig("interviews", 0, "sitting")
     end

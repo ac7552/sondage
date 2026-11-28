@@ -209,6 +209,46 @@
         </div>
         <aside class="console">
           <div class="rec-banner" id="rec-banner">Not recording yet</div>
+          <!-- First version: the Sitting is made like a cassette. An original drawing of a
+               portable recorder of the period; no maker's names or marks. -->
+          <div class="deck" id="deck" data-state="idle" hidden>
+            <div class="deck-grille" aria-hidden="true"></div>
+            <div class="deck-door" aria-hidden="true">
+              <div class="cassette" id="cassette">
+                <span class="screw tl"></span><span class="screw tr"></span><span class="screw bl"></span><span class="screw br"></span>
+                <div class="tape-label">
+                  <div class="label-top"><span class="label-make">SONDAGE</span><span class="label-len">C·46</span></div>
+                  <div class="label-side" id="cassette-side">A</div>
+                  <div class="label-hand" id="cassette-hand">Sitting 01</div>
+                  <div class="label-window">
+                    <div class="reel left"><span class="pack" id="pack-l"></span><span class="hub"></span></div>
+                    <span class="tape-run"></span>
+                    <div class="reel right"><span class="pack" id="pack-r"></span><span class="hub"></span></div>
+                  </div>
+                  <div class="label-band"><span>HIGH BIAS</span><span>CHROME</span><span>TYPE II</span></div>
+                </div>
+                <div class="shell-foot"><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+            </div>
+            <div class="deck-plate">
+              <span class="deck-mic" aria-hidden="true"></span>
+              <div class="deck-brand" aria-hidden="true">
+                <span class="deck-name">SONDAGE</span>
+                <span class="deck-spec">AUTOMATIC STOP · ALC</span>
+              </div>
+              <div class="deck-counter">
+                <span class="deck-counter-tag" id="deck-counter-tag">SIDE A · TIME LEFT</span>
+                <span class="digits" id="deck-counter" role="timer">22:00</span>
+              </div>
+              <span class="deck-lamp" id="deck-lamp" aria-hidden="true"><i></i>REC</span>
+            </div>
+            <div class="deck-keys">
+              <div class="key-col"><span class="key-tag inv">RECORD</span><button class="key rec" id="key-rec" aria-label="Record" disabled><i></i></button></div>
+              <div class="key-col" aria-hidden="true"><span class="key-tag inv">PLAY</span><span class="key play"></span></div>
+              <div class="key-col" aria-hidden="true"><span class="key-tag">PAUSE</span><span class="key pause"></span></div>
+              <div class="key-col"><span class="key-tag">STOP</span><button class="key stop" id="key-stop" aria-label="Stop" disabled></button></div>
+            </div>
+          </div>
           <p class="big" id="room-status">Waiting for your interviewer…</p>
           <p class="timer" id="timer" hidden>0:00</p>
           <p class="saved" id="saved-line" hidden>Saved safely on this computer ✓</p>
@@ -360,14 +400,16 @@
       <div class="page">
         <p class="stepcount">Getting set up</p>
         <h1>Where your Sittings are kept</h1>
-        <p class="big">Every Sitting is saved on this computer, in a folder called <strong>vault</strong> on your desktop. A second copy goes to your own Dropbox, so nothing is lost if something happens to this computer.</p>
+        <p class="big" id="storage-lede">Every Sitting is saved on this computer. Keep it in your Google Drive folder and the Google Drive app copies it to the cloud too, so nothing is lost if something happens to this computer.</p>
         <ul class="people" id="storage-list"></ul>
+        <div class="buttons stack-buttons" id="storage-folders"></div>
         <p class="problem" id="storage-error" hidden></p>
         <div class="buttons">
-          <button class="primary" id="storage-connect">Connect my Dropbox</button>
+          <button id="storage-connect" hidden>Connect my Dropbox</button>
           <button class="quiet" id="storage-skip">Not now</button>
         </div>
-        <p class="small">Dropbox opens in your web browser. Sign in, then press <strong>Allow</strong>. Sondage can only see its own folder in your Dropbox, and never keeps your sign-in.</p>
+        <p class="small" id="storage-none" hidden>We didn't find Google Drive or Dropbox on this computer. Sondage can install Google Drive for you, then come back here. Until then, Sittings are saved on this computer.</p>
+        <p class="small">Sondage never sees inside your Google Drive or Dropbox, and keeps no copy.</p>
       </div>
     </section>
 
@@ -378,10 +420,12 @@
         <div data-for="fellow" id="storage-help">
           <h2>Where your Sittings are kept</h2>
           <ul class="people" id="storage-help-list"></ul>
+          <div class="buttons stack-buttons" id="storage-help-folders"></div>
           <div class="buttons">
             <button id="storage-help-connect" hidden>Connect my Dropbox</button>
             <button class="quiet" id="storage-help-disconnect" hidden>Disconnect Dropbox</button>
             <button class="quiet" id="storage-help-open">Show the folder on this computer</button>
+            <button class="quiet" id="storage-help-choose">Choose another folder…</button>
           </div>
         </div>
         <div data-for="fellow" id="safety-help">

@@ -649,3 +649,126 @@ button.wide { width: 100%; }
 .seal-steps li.waiting .mark { border-style: dashed; border-color: var(--muted); }
 /* A storage destination that's nearly or completely full. */
 .people li.warn .mark { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* ============================================================== the cassette recorder
+   First version. An original drawing of a portable "shoebox" recorder of the late
+   1970s–80s: speaker grille, smoked cassette door, brushed-metal plate, piano keys.
+   No maker's names or marks: the badge says Sondage. The counter sits where those
+   recorders carried a paper "NOTE" sticker. */
+.room.deck-on { grid-template-columns: 1fr 470px; }
+.room.deck-on .console { gap: 14px; padding: 24px 28px; background: #e9e2d3 radial-gradient(ellipse at 30% 0%, #f3ede2 0, #e4dccb 70%); }
+.room.deck-on #rec-banner, .room.deck-on #timer { display: none; }
+.room.deck-on #room-status { font-size: 23px; margin: 4px 2px 0; }
+
+.deck {
+  --body: #1d1c1a; --body-2: #2b2926; --metal-1: #e4e3df; --metal-2: #b7b6b0; --rust: #b4492a; --amber: #d88a2d; --cream: #f1e8d2;
+  position: relative; width: 100%; max-width: 414px; margin: 0 auto; padding: 14px 14px 0; border-radius: 16px 16px 10px 10px;
+  background: linear-gradient(180deg, #2a2826 0, var(--body) 14%, #161513 100%);
+  box-shadow: 0 1px 0 rgba(255,255,255,.08) inset, 0 -2px 0 rgba(0,0,0,.5) inset, 0 22px 40px -14px rgba(40,28,10,.55), 0 3px 8px rgba(0,0,0,.25);
+  font-family: "Michroma", var(--sans); color: #e9e6df; user-select: none;
+}
+/* the speaker: rows of short slots in black plastic */
+.deck-grille {
+  height: 62px; border-radius: 6px 6px 3px 3px; border: 2px solid #0c0b0a;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 15px, #262422 15px 21px),
+    repeating-linear-gradient(180deg, #050505 0 5px, #24221f 5px 11px);
+  box-shadow: inset 0 0 0 4px #1a1917, inset 0 8px 14px rgba(0,0,0,.6);
+}
+/* the smoked door over the cassette */
+.deck-door {
+  position: relative; margin-top: 12px; padding: 14px 18px 0; height: 214px; overflow: hidden; border-radius: 4px;
+  background: #0f0e0d; border: 2px solid #0a0909; box-shadow: inset 0 0 0 2px #34312d;
+}
+.deck-door::after { /* the smoked plastic and its glint */
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, rgba(255,255,255,.16) 0 18%, rgba(255,255,255,.02) 30%, transparent 55%, rgba(255,255,255,.05) 80%), rgba(40,28,14,.28);
+}
+
+/* the cassette: 100 × 64 mm, black shell, cream label */
+.cassette { position: relative; width: 100%; aspect-ratio: 100 / 64; border-radius: 9px; background: linear-gradient(180deg, #2c2a27, #1b1a18); box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 2px 0 #000; padding: 9px 11px 0; transform-style: preserve-3d; transition: transform .55s cubic-bezier(.5,0,.5,1); }
+.cassette.flip { transform: rotateY(90deg) scale(.96); }
+.screw { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #8d8a83, #3b3934 70%); box-shadow: 0 0 0 1px #111; }
+.screw::after { content: ""; position: absolute; left: 1px; right: 1px; top: 3px; height: 1px; background: #1d1c1a; }
+.screw.tl { left: 4px; top: 4px; } .screw.tr { right: 4px; top: 4px; } .screw.bl { left: 4px; bottom: 26px; } .screw.br { right: 4px; bottom: 26px; }
+.tape-label { position: relative; height: 74%; border-radius: 4px; text-transform: none; letter-spacing: normal; background: var(--cream); color: #2a2520; padding: 4px 9px; overflow: hidden;
+  background-image: repeating-linear-gradient(180deg, transparent 0 13px, rgba(120,100,70,.28) 13px 14px); background-position: 0 6px; }
+.label-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 8px; letter-spacing: .26em; color: #3a332b; }
+.label-len { letter-spacing: .1em; font-size: 9px; }
+.label-side { position: absolute; left: 9px; top: 19px; width: 22px; height: 22px; display: grid; place-items: center; background: #2a2520; color: var(--cream); font-size: 13px; border-radius: 2px; }
+.label-hand { margin: 4px 0 0 30px; height: 24px; font-family: "Caveat", cursive; font-size: 23px; line-height: 1; color: #1e3a8a; transform: rotate(-1.2deg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.label-window { position: relative; margin: 5px auto 0; width: 76%; height: 50px; border-radius: 25px; background: #3b2a1d; box-shadow: inset 0 0 0 2px #1a1612, inset 0 4px 8px rgba(0,0,0,.6); display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
+.label-window::after { content: ""; position: absolute; inset: 2px; border-radius: 24px; background: linear-gradient(170deg, rgba(255,255,255,.22), transparent 45%); pointer-events: none; }
+.tape-run { position: absolute; left: 30%; right: 30%; top: 50%; height: 12px; margin-top: -6px; background: linear-gradient(180deg, #4a3121, #2b1c12); }
+.reel { position: relative; width: 38px; height: 38px; display: grid; place-items: center; }
+/* the wound tape: the left pack empties as the side plays, the right one fills */
+.pack { position: absolute; left: 50%; top: 50%; width: var(--d, 40px); height: var(--d, 40px); transform: translate(-50%, -50%); border-radius: 50%;
+  background: repeating-radial-gradient(circle, #5b3a24 0 1px, #4a2f1c 1px 2px); box-shadow: 0 0 0 1px rgba(0,0,0,.35); transition: width 1s linear, height 1s linear; z-index: 0; }
+.hub { position: relative; z-index: 1; width: 26px; height: 26px; border-radius: 50%;
+  background: radial-gradient(circle, #1b1a18 0 5px, transparent 5.5px), conic-gradient(from 0deg, #f1ede4 0 22deg, #c8c3b8 22deg 38deg, #f1ede4 38deg 60deg, #c8c3b8 60deg 82deg, #f1ede4 82deg 120deg, #c8c3b8 120deg 142deg, #f1ede4 142deg 180deg, #c8c3b8 180deg 202deg, #f1ede4 202deg 240deg, #c8c3b8 240deg 262deg, #f1ede4 262deg 300deg, #c8c3b8 300deg 322deg, #f1ede4 322deg 360deg);
+  box-shadow: 0 0 0 2px #e8e3d8, 0 1px 2px rgba(0,0,0,.5); }
+.hub::before { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: repeating-conic-gradient(#1b1a18 0 30deg, #3c3a36 30deg 60deg); }
+.deck[data-state="recording"] .hub { animation: reel 2.4s linear infinite; }
+@keyframes reel { to { transform: rotate(-360deg); } }
+.label-band { position: absolute; left: 0; right: 0; bottom: 0; height: 15px; display: flex; justify-content: space-around; align-items: center; font-size: 6.5px; letter-spacing: .22em; color: #fff7e8;
+  background: linear-gradient(90deg, var(--rust) 0 40%, var(--amber) 40% 70%, #e9c36a 70%); }
+.shell-foot { position: relative; margin: 6px auto 0; width: 64%; height: 26px; background: #232120; clip-path: polygon(8% 0, 92% 0, 100% 100%, 0 100%); display: flex; justify-content: space-around; align-items: center; padding: 0 14%; box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }
+.shell-foot i { width: 8px; height: 8px; border-radius: 50%; background: #0b0a09; }
+.shell-foot i:nth-child(2), .shell-foot i:nth-child(4) { border-radius: 1px; width: 6px; height: 9px; }
+
+/* brushed-metal plate: mic, badge, counter, record lamp */
+.deck-plate {
+  position: relative; display: grid; grid-template-columns: 46px 1fr auto; grid-template-rows: auto auto; gap: 6px 12px; align-items: center;
+  margin: 12px -2px 0; padding: 12px 14px; border-radius: 3px; color: #2b2a27;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.18) 0 1px, rgba(0,0,0,.035) 1px 2px, transparent 2px 3px), linear-gradient(180deg, var(--metal-1), var(--metal-2));
+  box-shadow: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(0,0,0,.25), 0 1px 0 #000;
+}
+.deck-mic { grid-row: span 2; width: 42px; height: 42px; border-radius: 6px; background: #121110; box-shadow: inset 0 0 0 3px #3d3b37, 0 1px 0 #fff;
+  background-image: radial-gradient(circle, #5a5751 1.2px, transparent 1.6px); background-size: 5px 5px; }
+.deck-brand { display: flex; flex-direction: column; gap: 2px; }
+.deck-name { font-size: 13px; letter-spacing: .38em; color: #1d1c1a; }
+.deck-spec { font-size: 7.5px; letter-spacing: .18em; color: #4b4943; }
+.deck-lamp { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 6px; font-size: 8px; letter-spacing: .2em; color: #4b4943; }
+.deck-lamp i { width: 11px; height: 11px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #7a3a30, #3b1813); box-shadow: inset 0 0 0 1px rgba(0,0,0,.5); }
+.deck[data-state="recording"] .deck-lamp i { background: radial-gradient(circle at 40% 35%, #ffb3a0, #ff3b1f 45%, #b21800); box-shadow: 0 0 10px 2px rgba(255,60,30,.55); }
+/* the counter: white figures on black wheels */
+.deck-counter { grid-column: 2 / span 2; grid-row: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.deck-counter-tag { font-size: 7.5px; letter-spacing: .2em; color: #3b3a36; }
+.digits { display: inline-flex; gap: 2px; padding: 3px; border-radius: 3px; background: #0d0d0c; box-shadow: inset 0 0 0 1px #000, 0 1px 0 #fff; font: 600 28px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.digits .w { display: inline-block; width: .78em; padding: 4px 0 5px; text-align: center; color: #f5f2ea; border-radius: 2px;
+  background: linear-gradient(180deg, #000 0, #2b2a28 22%, #3a3936 50%, #2b2a28 78%, #000 100%); }
+.digits .c { display: inline-block; width: .42em; text-align: center; color: #f5f2ea; align-self: center; }
+.deck.ending .digits .w { color: #ffb57a; }
+.deck[data-state="break"] .digits, .deck[data-state="idle"] .digits { opacity: .8; }
+
+/* piano keys: RECORD and PLAY go down together; PAUSE is down between sides */
+.deck-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 -2px; padding: 10px 6px 14px; background: linear-gradient(180deg, #b9b8b2, #9d9c96); border-radius: 0 0 8px 8px; box-shadow: inset 0 1px 0 rgba(255,255,255,.6); }
+.key-col { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.key-tag { font-size: 8px; letter-spacing: .14em; text-align: center; color: #1f1e1b; padding: 2px 0; }
+.key-tag.inv { background: #1f1e1b; color: #f0ede6; border-radius: 2px; }
+.key {
+  all: unset; box-sizing: border-box; display: grid; place-items: center; height: 50px; border-radius: 4px 4px 8px 8px; cursor: default;
+  background: linear-gradient(180deg, #f7f7f4 0, #d6d5cf 55%, #b4b3ad 100%);
+  box-shadow: 0 6px 0 #6f6e69, 0 7px 0 #3e3d3a, 0 9px 8px rgba(0,0,0,.35), inset 0 1px 0 #fff;
+  transition: transform .08s, box-shadow .08s;
+}
+button.key:not(:disabled) { cursor: pointer; }
+button.key:not(:disabled):hover { filter: brightness(1.04); }
+button.key:focus-visible { outline: 3px solid #1e3a8a; outline-offset: 3px; }
+.key.down, button.key:not(:disabled):active { transform: translateY(5px); box-shadow: 0 1px 0 #6f6e69, 0 2px 0 #3e3d3a, 0 3px 4px rgba(0,0,0,.3), inset 0 2px 4px rgba(0,0,0,.18); background: linear-gradient(180deg, #e4e3de, #c2c1bb); }
+.key.rec i { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #c3241a; }
+.deck[data-state="break"] .key.rec i { background: #c3241a; animation: pulse 1.6s infinite; }
+.key.stop::after { content: ""; width: 14px; height: 14px; background: #2b2a27; border-radius: 1px; }
+.key.play::after { content: ""; border-left: 15px solid #2b2a27; border-top: 9px solid transparent; border-bottom: 9px solid transparent; margin-left: 4px; }
+.key.pause::after { content: ""; width: 14px; height: 16px; background: linear-gradient(90deg, #2b2a27 0 5px, transparent 5px 9px, #2b2a27 9px); }
+
+/* plain words beside the recorder, for anyone who doesn't remember tape */
+.deck-say { margin: 2px 0 0; font: 400 22px/1.4 var(--serif); color: var(--ink-2); }
+.room.deck-on .console-foot { grid-template-columns: 1fr 1fr; gap: 10px; }
+.room.deck-on .console-foot button { font-size: 21px; min-height: 56px; padding: 10px 16px; }
+.room.deck-on #start-rec { grid-column: 1 / -1; order: -1; }
+.room.deck-on #saved-line { display: none; } /* the red REC lamp says it */
+.room.deck-on #start-rec { background: #c3241a; color: #fff; border-color: #9e1c13; }
+.stack-buttons { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+@media (prefers-reduced-motion: reduce) { .deck[data-state="recording"] .hub, .cassette { animation: none; transition: none; } }
+.deck .key:disabled { opacity: 1; cursor: default; }

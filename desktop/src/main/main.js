@@ -16,8 +16,9 @@ import { Decrypter, generateX25519Identity, identityToRecipient } from "age-encr
 import os from "node:os";
 import { openAndVerify, readReceipt, checkAgainstReceipt, expectedFromReceipt } from "../core/verify.js";
 import { certificateHtml } from "../core/certificate.js";
-import { sittingNames, audioSegments, writeMaster, sittingRecord, fileSitting } from "../core/sitting.js";
-import { Dropbox, startAuthorization, exchangeCode, REDIRECT_PORT, sittingsThatFit } from "../core/dropbox.js";
+import { sittingNames, groupSides, joinChunks, writeMaster, sittingRecord, fileSitting } from "../core/sitting.js";
+import { detectSyncFolders, syncedBy as syncedFolder } from "../core/syncfolders.js";
+import { Dropbox, startAuthorization, exchangeCode, REDIRECT_PORT, sittingsThatFit, VIDEO_MBPS } from "../core/dropbox.js";
 import http from "node:http";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -427,36 +428,95 @@ handle("rec:seal", async ({ sessionId, historianSignature, historianPublicKey })
 
 // ---------------------------------------------------------------- a Sitting, first version
 //
-// When a Sitting ends: build the two-channel master from what was staged, file it
-// with its Sitting record on this computer (Stephen's names and folders), then
-// queue the cloud copy and the confirmation email. Both are retried until done.
+// When a Sitting ends: for each side, build the two-channel master and join each
+// camera's video; file them with one Sitting record in the Senior Fellow's chosen
+// folder (Stephen's names and folders). If that folder is synced by Google Drive or
+// Dropbox, their own app copies it to the cloud. Then queue the confirmation email
+// (and the Dropbox upload, if Dropbox is connected directly). Both are retried.
 
-handle("rec:deliver", async ({ sessionId, seasonKey, sitting, startedAt, endedAt, interviewId }) => {
+// sides: [{ side, startedAt, endedAt }] from the room, for the times in the record.
+handle("rec:deliver", async ({ sessionId, seasonKey, sitting, startedAt, endedAt, interviewId, sides: times = [], sideMinutes }) => {
   const s = await rec(String(sessionId));
   const names = sittingNames({ seasonKey, sitting, date: startedAt });
-  const masterTmp = path.join(s.dir, "master.wav");
-  const master = await writeMaster({
-    fellowTracks: audioSegments(s.state.tracks, "fellow"),
-    scholarTracks: audioSegments(s.state.tracks, "historian"),
-    chunkFile: (t, c) => s.chunkPath(t.id, c.index),
-    outFile: masterTmp,
-  });
-  const record = sittingRecord({ seasonKey, sitting, names, startedAt, endedAt, master });
-  const placed = await fileSitting({ root: store.config().archiveDir, names, masterFile: masterTmp, record });
-  // The filed copy is verified, so the staged pieces can go.
+  const groups = groupSides(s.state.tracks).filter((g) => g.fellowAudio.length);
+  if (!groups.length) throw new Error("Nothing was recorded on this computer.");
+  const chunkFile = (t, c) => s.chunkPath(t.id, c.index);
+  const files = [];
+  const sides = [];
+  for (const g of groups) {
+    const masterName = names.master(g.side);
+    const masterTmp = path.join(s.dir, masterName);
+    const master = await writeMaster({ fellowTracks: g.fellowAudio, scholarTracks: g.scholarAudio, chunkFile, outFile: masterTmp });
+    files.push({ src: masterTmp, name: masterName, sha512: master.sha512 });
+    const videos = [];
+    for (const [who, tracks] of [["senior-fellow", g.fellowVideo], ["scholar", g.scholarVideo]]) {
+      let part = 0;
+      for (const t of tracks) {
+        const name = names.video(g.side, who, ++part);
+        const tmp = path.join(s.dir, name);
+        const joined = await joinChunks(t.chunks.map((c) => chunkFile(t, c)), tmp);
+        files.push({ src: tmp, name, sha512: joined.sha512 });
+        videos.push({ name, who, ...joined, mimeType: (t.info?.mimeType || "video/webm").split(";")[0], source: t.info?.source });
+      }
+    }
+    const when = times.find((x) => Number(x.side) === g.side) || {};
+    sides.push({ side: g.side, startedAt: when.startedAt, endedAt: when.endedAt, masterName, master, videos });
+  }
+  const record = sittingRecord({ seasonKey, sitting, startedAt, endedAt, sides, sideMinutes });
+  const root = store.config().archiveDir;
+  const placed = await fileSitting({ root, names, files, record });
+  // The filed copies are verified, so the staged pieces can go.
   await fsp.rm(s.dir, { recursive: true, force: true });
   sessions.delete(String(sessionId));
 
   const remoteDir = "/vault/" + names.folder.join("/");
   queue([
     ...(store.readSecret("dropbox") ? [
-      { kind: "upload", local: placed.master, remote: `${remoteDir}/${names.master}`, label: "recording" },
+      ...Object.entries(placed.files).map(([name, local]) => ({ kind: "upload", local, remote: `${remoteDir}/${name}`, label: name.endsWith(".wav") ? "recording" : "video" })),
       { kind: "upload", local: placed.record, remote: `${remoteDir}/${names.record}`, label: "Sitting record" },
     ] : []),
     ...(interviewId ? [{ kind: "email", interviewId, started_at: new Date(startedAt).toISOString(), ended_at: new Date(endedAt).toISOString() }] : []),
   ]);
-  store.writeConfig({ lastSitting: { dir: placed.dir, master: placed.master, names, durationSeconds: master.durationSeconds, at: new Date().toISOString() } });
-  return { ...placed, names, durationSeconds: master.durationSeconds, sha512: master.sha512 };
+  const durationSeconds = record.duration_seconds;
+  const firstMaster = placed.files[sides[0].masterName];
+  store.writeConfig({ lastSitting: { dir: placed.dir, master: firstMaster, record: placed.record, durationSeconds, sides: sides.length, at: new Date().toISOString() } });
+  return {
+    dir: placed.dir, record: placed.record, files: Object.keys(placed.files), durationSeconds,
+    sides: sides.map((x) => ({ side: x.side, master: x.masterName, sha512: x.master.sha512, durationSeconds: x.master.durationSeconds, videos: x.videos.map((v) => v.name) })),
+    sync: syncedBy(root),
+  };
+});
+
+// ---------------------------------------------------------------- where Sittings are filed
+//
+// The simplest cloud copy: file Sittings inside a folder that Google Drive (or
+// Dropbox, OneDrive, iCloud Drive) already keeps in step. Their app uploads it.
+
+const syncFolders = () => detectSyncFolders({ home: app.getPath("home") });
+function syncedBy(dir) {
+  const f = syncedFolder(dir, syncFolders());
+  return f ? { kind: f.kind, label: f.label, path: f.path } : null;
+}
+handle("folder:status", () => {
+  const { archiveDir } = store.config();
+  return { archiveDir, synced: syncedBy(archiveDir), options: syncFolders(), chosen: !!store.config().folderChosen };
+});
+// Sittings go in a "vault" folder inside the one chosen (Stephen's layout starts there).
+function useFolder(root) {
+  const archiveDir = path.basename(root) === "vault" ? root : path.join(root, "vault");
+  fs.mkdirSync(archiveDir, { recursive: true });
+  store.writeConfig({ archiveDir, folderChosen: true });
+  return { archiveDir, synced: syncedBy(archiveDir) };
+}
+handle("folder:use", ({ root }) => {
+  if (!syncFolders().some((f) => f.path === root)) throw new Error("That folder isn't one this computer keeps in step with the cloud.");
+  return useFolder(root);
+});
+handle("folder:useComputer", () => useFolder(path.join(app.getPath("desktop"), "vault")));
+handle("folder:choose", async () => {
+  const pick = await dialog.showOpenDialog({ title: "Choose where Sittings are kept", properties: ["openDirectory", "createDirectory"] });
+  if (pick.canceled || !pick.filePaths[0]) return null;
+  return useFolder(pick.filePaths[0]);
 });
 
 // ---------------------------------------------------------------- the Senior Fellow's Dropbox
@@ -473,11 +533,11 @@ handle("storage:status", () => {
   return { provider: "dropbox", available: !!dropboxAppKey(), connected: !!saved, email: saved?.email || null, name: saved?.name || null, pending: (store.config().outbox || []).length };
 });
 // How much room is left in the Senior Fellow's Dropbox, and how many Sittings that is.
-handle("storage:space", async ({ minutes = 60 }) => {
+handle("storage:space", async ({ minutes = 60, video = false }) => {
   const client = dropbox();
   if (!client) return null;
   const s = await client.space();
-  return { ...s, sittings: sittingsThatFit(s.free, minutes) };
+  return { ...s, sittings: sittingsThatFit(s.free, minutes, video ? VIDEO_MBPS : 0) };
 });
 // The app key isn't secret; the server says which Dropbox app to use.
 handle("storage:setAppKey", ({ appKey }) => store.writeConfig({ dropboxAppKey: appKey || null }));

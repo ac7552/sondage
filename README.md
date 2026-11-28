@@ -6,11 +6,12 @@ encrypted so only the Fellow can open it. Around it: a life timeline, a journal,
 a way to get recordings back on a new computer or to an heir.
 
 **Right now it runs as the first version, Sondage Resounder:** the Senior Fellow presses
-**Connect**, talks with the Scholar for up to an hour, and either of them presses **Stop**.
-One two-channel recording (the Senior Fellow left, the Scholar right, 32-bit float WAV) and
-its Sitting record are filed under Stephen's names in a `vault` folder on the Senior
-Fellow's desktop and copied to their own Dropbox, and a confirming email goes out. The
-Scholar keeps no copy. Everything else is still here, behind
+**Connect** and a cassette recorder appears on their screen. Side A records for up to 22
+minutes and stops by itself; after a short pause, Side B does the same. For each side, a
+two-channel recording (the Senior Fellow left, the Scholar right, 32-bit float WAV) and both
+cameras' video are filed under Stephen's names, with one Sitting record, in the Senior
+Fellow's Google Drive folder (or a `vault` folder on their desktop), and a confirming email
+goes out. The Scholar keeps no copy. Everything else is still here, behind
 [feature switches](docs/how-it-works.md#feature-switches), off by default.
 
 ### Sondage in action
@@ -49,16 +50,17 @@ Demo accounts, password `sondage-demo-2026`: `admin@sondage.test`,
 `historian@sondage.test`, and `eleanor@sondage.test` (the Senior Fellow; also signs in to
 the desktop app).
 
-**A demo Sitting:** start the web app with `SITTING_MINUTES=20 bin/rails server`. As the
-Scholar, open Eleanor's Sitting in a browser and press **Join**. In the desktop app, as
-Eleanor, press **Connect**. Talk, then press **Stop** on either side. The files appear
-in `vault` on the desktop. For the Dropbox copy, see
-[Connecting Dropbox](docs/how-it-works.md#connecting-dropbox-for-the-demo).
+**A demo Sitting:** start the web app with `SIDE_MINUTES=10 bin/rails server` (two sides of
+ten minutes; 22 by default). As the Scholar, open Eleanor's Sitting in a browser and press
+**Join**. In the desktop app, as Eleanor, press **Connect**: Side A records, stops by itself,
+and after a pause either of you presses **Record** for Side B. The files appear in `vault`
+on the desktop, or in `My Drive/vault` if Google Drive for desktop is installed and was
+chosen on first sign-in.
 `SONDAGE_FEATURES=all` switches every earlier feature back on.
 
 Tests: `npm test` in `desktop/`, `bin/rails test` in `web/`, and in `e2e/`
-`SONDAGE_FEATURES= SITTING_MINUTES=1 node server.mjs &` then `node e2e-sitting.mjs` for the
-first version. For the full set,
+`SONDAGE_FEATURES= SIDE_MINUTES=0.25 node server.mjs &` then `node e2e-sitting.mjs` (and
+`e2e-folder.mjs`) for the first version. For the full set,
 `node server.mjs &` then `node e2e-call.mjs` (under `xvfb-run` on Linux). CI runs all of
 them, plus checks that the shared copies and published script hashes are current.
 

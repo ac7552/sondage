@@ -50,7 +50,14 @@ contextBridge.exposeInMainWorld("sondage", {
     setAppKey: (appKey) => call("storage:setAppKey", { appKey }),
     connect: () => call("storage:connect"),
     disconnect: () => call("storage:disconnect"),
-    space: (minutes) => call("storage:space", { minutes }),
+    space: (minutes, video) => call("storage:space", { minutes, video }),
+  },
+  // Where Sittings are filed: ideally a folder Google Drive or Dropbox keeps in step.
+  folder: {
+    status: () => call("folder:status"),
+    use: (root) => call("folder:use", { root }),
+    useComputer: () => call("folder:useComputer"),
+    choose: () => call("folder:choose"),
   },
   // Cloud copies and emails waiting to go out; retried until done.
   outbox: {

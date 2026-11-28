@@ -31,6 +31,11 @@ const video = cfg.mediaType === "video";
 const features = cfg.features === undefined ? null : cfg.features.split(",").filter(Boolean);
 const on = (name) => features === null || features.includes(name);
 const firstVersion = !on("sealed_capsules");
+// The first version is made like a cassette: sides of up to 22 minutes, a pause
+// between. The Senior Fellow's app runs the tape; this page follows it.
+const SIDES = Math.max(1, Number(cfg.sides || 1));
+const SIDE_SECONDS = Number(cfg.sideMinutes || cfg.minutes || 60) * 60;
+const sideName = (n) => `Side ${String.fromCharCode(64 + (Number(n) || 1))}`;
 const state = {
   micId: null, camId: null, recording: false, tracks: new Map(), sender: new ChunkSender({ onAck: (msg) => onChunkAck(msg) }),
   // The Fellow's own tracks as their app reported each chunk, live, during the call.
@@ -243,7 +248,9 @@ $("join").addEventListener("click", async () => {
 });
 
 async function onFellowControl(msg) {
-  if (msg.t === "recording" && msg.on && !state.recording) await startRecording(msg.nextSegment || 1);
+  if (msg.t === "recording" && msg.on && !state.recording && !state.finished) await startRecording(msg.nextSegment || 1, msg);
+  else if (msg.t === "side-end") await endSide(msg.side);
+  else if (msg.t === "break" && !state.recording && !state.finished) showBreak(msg.side);
   else if (msg.t === "end") await finishRecording();
   else if (msg.t === "sealed") showDone(msg);
   else if (msg.t === "fellow-state") state.fellowRecording = msg.recording;
@@ -277,11 +284,14 @@ function recordWitness(msg) {
 function updateControls() {
   const open = state.channel?.readyState === "open";
   // First version: recording starts by itself when the Senior Fellow connects.
-  $("h-start").hidden = firstVersion || state.recording || state.finished;
+  // First version: recording starts by itself; the button only turns the tape over.
+  const between = firstVersion && state.break && !state.finished;
+  $("h-start").hidden = firstVersion ? !between || state.recording : state.recording || state.finished;
   $("h-start").disabled = !open || state.starting;
+  if (between && !state.starting) $("h-start").textContent = `Start ${sideName(state.side + 1)}`;
   const wait = $("h-wait");
   if (wait) wait.hidden = firstVersion || open || state.recording || state.finished;
-  $("h-end").hidden = !state.recording;
+  $("h-end").hidden = !(state.recording || between);
   $("h-end").disabled = !open;
 }
 $("h-start").addEventListener("click", () => {
@@ -290,7 +300,11 @@ $("h-start").addEventListener("click", () => {
   sendControl(state.channel, { t: "request-start" });
   updateControls();
 });
-if (firstVersion) $("h-end").textContent = "Stop";
+if (firstVersion) {
+  $("h-end").textContent = "Stop";
+  $("timer").classList.add("tape");
+  $("timer").textContent = fmt(SIDE_SECONDS).replace(/^00:/, "");
+}
 $("h-end").addEventListener("click", () => {
   if (!confirm(firstVersion ? `Stop the Sitting? It will be saved for ${cfg.fellowName}.` : `End the interview and save it on ${cfg.fellowName}'s computer?`)) return;
   $("h-end").disabled = true;
@@ -317,9 +331,11 @@ function voiceRing(stream, ringEl) {
   } catch {}
 }
 
-async function startRecording(segment) {
+async function startRecording(segment, msg = {}) {
   state.recording = true;
   state.starting = false;
+  state.break = false;
+  state.side = Number(msg.side) || 1;
   const suffix = segment > 1 ? `-${segment}` : "";
   const track = state.stream.getAudioTracks()[0];
   const d = describeAudioTrack(track);
@@ -332,8 +348,10 @@ async function startRecording(segment) {
     device: { label: d.label },
     processing: { echoCancellation: d.echoCancellation, noiseSuppression: d.noiseSuppression, autoGainControl: d.autoGainControl, voiceIsolation: d.voiceIsolation, deviceSampleRate: d.sampleRate, captureSampleRate: state.audioRec.sampleRate },
     browser: navigator.userAgent,
+    side: state.side,
   });
-  if (video && on("record_video")) {
+  // In the first version the Senior Fellow's app keeps the video, as seen on the call.
+  if (video && on("record_video") && !firstVersion) {
     const videoId = `historian-video${suffix}`;
     state.videoRec = new LocalVideoRecorder(state.stream, { onChunk: (c) => sendChunk(videoId, c, {}) });
     await announce(videoId, "video", { mimeType: state.videoRec.mimeType });
@@ -341,22 +359,26 @@ async function startRecording(segment) {
   }
   state.t0 ||= Date.now();
   const t0 = state.t0;
-  const total = Number(cfg.minutes || 60) * 60;
+  // First version: a countdown of the time left on this side of the tape.
+  const sideT0 = Date.now();
+  const left0 = Number.isFinite(Number(msg.remaining)) ? Number(msg.remaining) : SIDE_SECONDS;
   const tick = () => {
-    const elapsed = (Date.now() - t0) / 1000;
-    // First version: a countdown of the Sitting's length.
-    $("timer").textContent = firstVersion ? fmt(Math.max(0, total - elapsed)) : fmt(elapsed);
-    if (firstVersion && elapsed >= total) $("timer").classList.add("ended");
+    if (!firstVersion) return ($("timer").textContent = fmt((Date.now() - t0) / 1000));
+    const left = left0 - (Date.now() - sideT0) / 1000;
+    $("timer").textContent = fmt(Math.max(0, left)).replace(/^00:/, "");
+    $("timer").classList.toggle("ended", left <= 0);
   };
   tick();
+  clearInterval(state.timer);
   state.timer = setInterval(tick, 500);
+  $("timer").classList.remove("paused");
   $("rec-state").className = "rec-state on";
-  $("rec-state").textContent = "Recording";
+  $("rec-state").textContent = firstVersion && SIDES > 1 ? `Recording · ${sideName(state.side)}` : "Recording";
   window.onbeforeunload = () => "The interview is still recording.";
 }
 
 async function announce(id, kind, info) {
-  const t = { id, kind, info, chunks: [], link: await genesis(cfg.meetingId, id), startedAt: new Date().toISOString() };
+  const t = { id, kind, info, chunks: [], link: await genesis(cfg.meetingId, id), startedAt: new Date().toISOString(), ended: false, summary: null };
   state.tracks.set(id, t);
   sendControl(state.channel, { t: "track", id, kind, info });
   saveState();
@@ -380,21 +402,57 @@ function onChunkAck(msg) {
   updateSent();
 }
 
-async function finishRecording() {
-  // After a reload, tracks recorded before it still need closing, even if nothing is recording now.
-  if (!state.recording && !(state.restored && !state.finished)) return;
+// Stops this page's recorders and closes their tracks: the end of a side.
+async function closeSide() {
   clearInterval(state.timer);
-  $("rec-state").className = "rec-state";
-  $("rec-state").textContent = "Finishing… sending the last pieces";
   const summaries = {};
   if (state.audioRec) summaries.audio = await state.audioRec.stop();
   if (state.videoRec) summaries.video = await state.videoRec.stop();
+  state.audioRec = state.videoRec = null;
   await state.sender.drained();
   for (const t of state.tracks.values()) {
-    const summary = t.restored ? { startedAt: t.startedAt } : summaries[t.kind] || {};
-    sendControl(state.channel, { t: "track-end", id: t.id, chunks: t.chunks.length, finalChain: t.link, summary });
+    if (t.ended) continue;
+    t.summary = t.restored ? { startedAt: t.startedAt } : summaries[t.kind] || {};
+    t.ended = true;
+    sendControl(state.channel, { t: "track-end", id: t.id, chunks: t.chunks.length, finalChain: t.link, summary: t.summary });
   }
   state.recording = false;
+  saveState();
+}
+
+// The tape reached the end of a side (or the Senior Fellow's app stopped it).
+async function endSide(side) {
+  if (!state.recording) return showBreak(side);
+  $("rec-state").className = "rec-state";
+  $("rec-state").textContent = "End of the side… sending the last pieces";
+  await closeSide();
+  showBreak(side);
+}
+function showBreak(side) {
+  state.side = Number(side) || state.side || 1;
+  state.break = state.side < SIDES;
+  state.starting = false;
+  clearInterval(state.timer);
+  $("timer").textContent = fmt(SIDE_SECONDS).replace(/^00:/, "");
+  $("timer").classList.remove("ended");
+  $("timer").classList.add("paused");
+  $("rec-state").className = "rec-state";
+  $("rec-state").textContent = state.break ? `End of ${sideName(state.side)}. A short pause — then ${sideName(state.side + 1)}.` : `End of ${sideName(state.side)}.`;
+  updateControls();
+}
+
+async function finishRecording() {
+  // After a reload, tracks recorded before it still need closing, even if nothing is recording now.
+  if (state.finished || (!state.recording && !state.break && !(state.restored && !state.finished))) return;
+  $("rec-state").className = "rec-state";
+  $("rec-state").textContent = "Finishing… sending the last pieces";
+  if (state.recording || [...state.tracks.values()].some((t) => !t.ended)) await closeSide();
+  // Every track's end again, in case one was missed while the call was down.
+  for (const t of state.tracks.values()) {
+    sendControl(state.channel, { t: "track-end", id: t.id, chunks: t.chunks.length, finalChain: t.link, summary: t.summary || { startedAt: t.startedAt } });
+  }
+  state.recording = false;
+  state.break = false;
   state.finished = true;
   updateControls();
   $("rec-state").textContent = `Sent. ${cfg.fellowName.split(" ")[0]}'s app is listing the files…`;
@@ -574,7 +632,7 @@ function saveState() {
   if (!store.dir) return saving;
   const snapshot = {
     version: 1,
-    tracks: [...state.tracks.values()].map(({ id, kind, info, chunks, link, startedAt }) => ({ id, kind, info, chunks, link, startedAt })),
+    tracks: [...state.tracks.values()].map(({ id, kind, info, chunks, link, startedAt, ended, summary }) => ({ id, kind, info, chunks, link, startedAt, ended, summary })),
     unacked: [...state.sender.unacked.values()].map(({ track, index, sha256, meta }) => ({ track, index, sha256, meta })),
     witness: { tracks: [...state.witness.tracks].map(([id, t]) => [id, t]), conflicts: state.witness.conflicts },
   };

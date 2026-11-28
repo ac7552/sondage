@@ -6,7 +6,7 @@ class Api::V1::MeController < Api::V1::BaseController
     render json: {
       user: { id: user.id, name: user.name, email: user.email, role: user.role },
       features: Feature.enabled,
-      sitting: { minutes: Rails.configuration.x.sitting_minutes },
+      sitting: { minutes: Rails.configuration.x.sitting_minutes, side_minutes: Rails.configuration.x.side_minutes, sides: Rails.configuration.x.sides },
       storage: { dropbox_app_key: Rails.configuration.x.dropbox_app_key },
       fellow: fellow && {
         id: fellow.id, name: fellow.display_name, stage: fellow.stage, season: fellow.season, signing_public_key: user.signing_public_key, age_recipient: fellow.age_recipient,

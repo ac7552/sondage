@@ -1,18 +1,24 @@
 // Sondage Resounder, first version: naming, filing and building a Sitting's files.
 //
-// When a Sitting ends, the Senior Fellow's computer holds each person's raw audio
-// (see capsule.js: RecordingSession stages every 10-second chunk as it arrives).
-// This turns them into what Stephen's "Naming and Filing Prototype" asks for:
+// A Sitting is made like a C-46 cassette (or one LP): Side A, a short pause, Side B,
+// each up to 22 minutes. When it ends, the Senior Fellow's computer holds each
+// person's raw audio and both cameras (see capsule.js: RecordingSession stages every
+// 10-second chunk as it arrives). This turns them into the files of Stephen's
+// "Naming and Filing Prototype", one master per side:
 //
 //   vault/sondage-archive/{season-key}/v1/content/03-sittings/sitting-{nn}/
-//     {season-key}_sitting-{nn}_master_{date}.wav
+//     {season-key}_sitting-{nn}_master-side-a_{date}.wav
+//     {season-key}_sitting-{nn}_master-side-b_{date}.wav
+//     {season-key}_sitting-{nn}_video-senior-fellow-side-a_{date}.webm   (and -side-b)
+//     {season-key}_sitting-{nn}_video-scholar-side-a_{date}.webm         (and -side-b)
 //     {season-key}_sitting-{nn}_sitting-record_{date}.json
 //
-// Folder and file names are his; please don't invent new ones here.
-// The master is one 32-bit float WAV with two channels: the Senior Fellow on the
+// Folder names, the record name and the pattern are his. The "-side-a" and video
+// roles are ours, to be confirmed with him; please don't invent others here.
+// Each master is one 32-bit float WAV with two channels: the Senior Fellow on the
 // first (left), the Scholar on the second (right), so each voice stays separate
-// and unprocessed. The record holds the start and end times, the duration and a
-// SHA-512 digest of the master.
+// and unprocessed. The record holds start and end times, durations and SHA-512
+// digests for every file.
 
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -37,6 +43,12 @@ export function localDate(when) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+export const sideLetter = (side) => {
+  const n = Number(side);
+  if (!Number.isInteger(n) || n < 1 || n > 26) throw new Error(`Not a side: ${side}`);
+  return String.fromCharCode(96 + n); // 1 → a, 2 → b
+};
+
 // {season-key}_{record-type}-{nn}_{role}_{date}.{ext}
 export function sittingNames({ seasonKey, sitting, date }) {
   if (!SEASON_KEY.test(seasonKey || "")) {
@@ -47,8 +59,14 @@ export function sittingNames({ seasonKey, sitting, date }) {
   const base = `${seasonKey}_sitting-${nn}`;
   return {
     folder: ["sondage-archive", seasonKey, "v1", "content", "03-sittings", `sitting-${nn}`],
-    master: `${base}_master_${day}.wav`,
     record: `${base}_sitting-record_${day}.json`,
+    master: (side) => `${base}_master-side-${sideLetter(side)}_${day}.wav`,
+    // who: "senior-fellow" or "scholar". A side recorded in two goes (a dropped call,
+    // a restart) has two video files: -side-a, then -side-a-2.
+    video: (side, who, part = 1) => {
+      if (!["senior-fellow", "scholar"].includes(who)) throw new Error(`Not a person: ${who}`);
+      return `${base}_video-${who}-side-${sideLetter(side)}${part > 1 ? `-${part}` : ""}_${day}.webm`;
+    },
   };
 }
 
@@ -125,12 +143,53 @@ class LinearResampler {
 
 // ---------------------------------------------------------------- the master
 
+const segmentOf = (id) => Number((id.match(/-(\d+)$/) || [0, 1])[1]);
+const bySegment = (a, b) => segmentOf(a.id) - segmentOf(b.id);
+
 // tracks: what RecordingSession staged. Picks each person's audio segments in order.
 export function audioSegments(tracks, role) {
-  const segment = (id) => Number((id.match(/-(\d+)$/) || [0, 1])[1]);
   return Object.values(tracks)
     .filter((t) => t.role === role && t.kind === "audio" && t.chunks.length > 0)
-    .sort((a, b) => segment(a.id) - segment(b.id));
+    .sort(bySegment);
+}
+
+// The staged tracks, side by side. A track says which side it belongs to (info.side);
+// one from before sides existed counts as Side A.
+// Returns [{ side, fellowAudio, scholarAudio, fellowVideo, scholarVideo }], Side A first.
+export function groupSides(tracks) {
+  const sides = new Map();
+  for (const t of Object.values(tracks)) {
+    if (!t.chunks.length) continue;
+    const side = Number(t.info?.side) || 1;
+    if (!sides.has(side)) sides.set(side, { side, fellowAudio: [], scholarAudio: [], fellowVideo: [], scholarVideo: [] });
+    const g = sides.get(side);
+    const who = t.role === "fellow" ? "fellow" : "scholar";
+    g[`${who}${t.kind === "audio" ? "Audio" : "Video"}`].push(t);
+  }
+  for (const g of sides.values()) for (const k of ["fellowAudio", "scholarAudio", "fellowVideo", "scholarVideo"]) g[k].sort(bySegment);
+  return [...sides.values()].sort((a, b) => a.side - b.side);
+}
+
+// Joins one recorder's staged video pieces back into the single file it made.
+// (A browser recorder's pieces are consecutive parts of one WebM file.)
+export async function joinChunks(files, outFile) {
+  const hash = crypto.createHash("sha512");
+  const tmp = `${outFile}.partial`;
+  const fh = await fsp.open(tmp, "w");
+  let bytes = 0;
+  try {
+    for (const f of files) {
+      const buf = await fsp.readFile(f);
+      hash.update(buf);
+      await fh.write(buf);
+      bytes += buf.length;
+    }
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await fsp.rename(tmp, outFile);
+  return { sha512: hash.digest("hex"), bytes };
 }
 
 // Writes the two-channel master to `outFile` and returns its facts.
@@ -195,52 +254,73 @@ export async function sha512File(file) {
 
 // ---------------------------------------------------------------- the record
 
-// Stephen's Sitting record: start and end times, duration, SHA-512 of the master.
+const SIDE_NAMES = ["", "Side A", "Side B", "Side C", "Side D"];
+const audioFacts = (master) => ({
+  format: "WAV, 32-bit float, uncompressed",
+  sample_rate: master.sampleRate,
+  ...(master.scholarResampledFrom ? { note: `The Scholar's channel was converted from ${master.scholarResampledFrom} Hz to match; the Senior Fellow's channel is unaltered.` } : {}),
+});
+
+// Stephen's Sitting record: start and end times, durations, SHA-512 of every file.
 // It also says which channel is which, so a reader decades from now knows whose
 // voice is on the left.
-export function sittingRecord({ seasonKey, sitting, names, startedAt, endedAt, master }) {
+// sides: [{ side, startedAt, endedAt, masterName, master, videos: [{ name, who, sha512, bytes, mimeType, source }] }]
+export function sittingRecord({ seasonKey, sitting, startedAt, endedAt, sides, sideMinutes }) {
+  const hasScholar = sides.some((s) => s.master.hasScholar);
   return {
     season_key: seasonKey,
     sitting: Number(sitting),
-    master_file: names.master,
     started_at: new Date(startedAt).toISOString(),
     ended_at: new Date(endedAt).toISOString(),
-    duration_seconds: master.durationSeconds,
-    sha512: master.sha512,
+    duration_seconds: +sides.reduce((n, s) => n + s.master.durationSeconds, 0).toFixed(3),
+    format: `${sides.length === 1 ? "One side" : `${sides.length} sides`}${sideMinutes ? ` of up to ${sideMinutes} minutes` : ""}, with a pause between, like a cassette`,
     channels: {
       "1 (left)": "Senior Fellow",
-      "2 (right)": master.hasScholar ? "Certified Legacy Scholar" : "Certified Legacy Scholar (nothing was received)",
+      "2 (right)": hasScholar ? "Certified Legacy Scholar" : "Certified Legacy Scholar (nothing was received)",
     },
-    audio: {
-      format: "WAV, 32-bit float, uncompressed",
-      sample_rate: master.sampleRate,
-      ...(master.scholarResampledFrom ? { note: `The Scholar's channel was converted from ${master.scholarResampledFrom} Hz to match; the Senior Fellow's channel is unaltered.` } : {}),
-    },
+    sides: sides.map((s) => ({
+      side: SIDE_NAMES[s.side] || `Side ${s.side}`,
+      master_file: s.masterName,
+      started_at: s.startedAt ? new Date(s.startedAt).toISOString() : null,
+      ended_at: s.endedAt ? new Date(s.endedAt).toISOString() : null,
+      duration_seconds: s.master.durationSeconds,
+      sha512: s.master.sha512,
+      audio: audioFacts(s.master),
+      video: (s.videos || []).map((v) => ({
+        file: v.name,
+        who: v.who === "senior-fellow" ? "Senior Fellow" : "Certified Legacy Scholar",
+        how: v.source === "call" ? "As seen on the Senior Fellow's screen during the call (compressed by the call)" : "Recorded from the camera on this computer (compressed)",
+        format: v.mimeType || "video/webm",
+        bytes: v.bytes,
+        sha512: v.sha512,
+      })),
+    })),
   };
 }
 
 // ---------------------------------------------------------------- filing
 
-// Files the master and record under root/<folder>, never overwriting a different
-// file. Returns the paths and confirms what's on disk matches what was written.
-export async function fileSitting({ root, names, masterFile, record }) {
+// Files every file and the record under root/<folder>, never overwriting a
+// different file. files: [{ src, name, sha512 }]. Checks what's on disk matches.
+export async function fileSitting({ root, names, files, record }) {
   const dir = path.join(root, ...names.folder);
   await fsp.mkdir(dir, { recursive: true });
-  const masterDest = path.join(dir, names.master);
-  const recordDest = path.join(dir, names.record);
-
-  if (fs.existsSync(masterDest)) {
-    if ((await sha512File(masterDest)) !== record.sha512) {
-      throw new Error(`${names.master} already exists with different contents. Nothing was overwritten. Please call Sondage.`);
+  const placed = {};
+  for (const f of files) {
+    const dest = path.join(dir, f.name);
+    if (fs.existsSync(dest)) {
+      if ((await sha512File(dest)) !== f.sha512) {
+        throw new Error(`${f.name} already exists with different contents. Nothing was overwritten. Please call Sondage.`);
+      }
+    } else {
+      await fsp.copyFile(f.src, `${dest}.partial`);
+      await fsp.rename(`${dest}.partial`, dest);
     }
-  } else {
-    await fsp.copyFile(masterFile, `${masterDest}.partial`);
-    await fsp.rename(`${masterDest}.partial`, masterDest);
+    if ((await sha512File(dest)) !== f.sha512) throw new Error(`${f.name} didn't copy correctly.`);
+    placed[f.name] = dest;
   }
-  const text = JSON.stringify(record, null, 2) + "\n";
-  await fsp.writeFile(`${recordDest}.partial`, text);
+  const recordDest = path.join(dir, names.record);
+  await fsp.writeFile(`${recordDest}.partial`, JSON.stringify(record, null, 2) + "\n");
   await fsp.rename(`${recordDest}.partial`, recordDest);
-
-  if ((await sha512File(masterDest)) !== record.sha512) throw new Error(`${names.master} didn't copy correctly.`);
-  return { dir, master: masterDest, record: recordDest };
+  return { dir, files: placed, record: recordDest };
 }

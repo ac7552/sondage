@@ -65,47 +65,73 @@ and the end-to-end tests under xvfb.
 ## The first version: a Sitting
 
 Stephen's first version of Sondage Resounder does one thing: a Certified Legacy Scholar and
-a Senior Fellow meet by audio and video, talk for up to an hour, and the Senior Fellow
-keeps a high-fidelity recording.
+a Senior Fellow meet by audio and video and talk, and the Senior Fellow keeps a
+high-fidelity recording. A Sitting is made **like a cassette** (and like one LP, which is
+what the vinyl option will press): **Side A, a short pause, Side B**, each up to 22
+minutes.
 
 1. **Connect.** The Senior Fellow's home screen shows one Sitting and one button. Pressing
    **Connect** goes straight into the call; there are no check screens. The Scholar opens
    the Sitting in a browser and presses **Join**.
-2. **Recording runs throughout,** from the moment both are connected. Only audio is
-   recorded; video is live only. A countdown shows the time left (`SITTING_MINUTES`,
-   60 by default).
-3. **Stop.** Either person presses **Stop**. The Scholar's last pieces arrive, then the
-   Senior Fellow's app builds one master, a 32-bit float WAV with two channels (the
-   Senior Fellow on the left, the Scholar on the right, each untouched), and its Sitting
-   record, and files them on the desktop:
+2. **Side A records by itself** from the moment both are connected. The Senior Fellow's
+   screen shows a portable cassette recorder of the period (an original drawing, with no
+   maker's names or marks): the tape turns, the label is hand-written, and the counter
+   where the old recorders carried a "NOTE" sticker counts down the time left on the side.
+   Plain words under it say what is happening.
+3. **The tape stops by itself** at the end of the side ("automatic stop"). Nothing is
+   recorded during the pause. Either person presses **Record** (the Scholar: **Start Side
+   B**) to turn the tape over; the cassette turns, and Side B records the same way. When
+   Side B ends, the Sitting is saved. **Stop**, on either side, finishes early.
+   (`SIDE_MINUTES`, 22 by default, and `SIDES`, 2; a fraction such as `0.25` makes short
+   sides for a test.)
+4. **What is kept.** Each person's microphone, raw (32-bit float); the Senior Fellow's
+   camera, recorded on their computer; and the Scholar's camera as it arrived over the call
+   (so it is compressed by the call, and costs nothing extra to send). For each side the
+   app builds one master, a WAV with two channels (the Senior Fellow on the left, the
+   Scholar on the right, each untouched), joins each camera's video, and files everything
+   with one Sitting record:
 
    ```
    vault/sondage-archive/2027-ruiz-eleanor/v1/content/03-sittings/sitting-03/
-     2027-ruiz-eleanor_sitting-03_master_2027-02-02.wav
+     2027-ruiz-eleanor_sitting-03_master-side-a_2027-02-02.wav
+     2027-ruiz-eleanor_sitting-03_master-side-b_2027-02-02.wav
+     2027-ruiz-eleanor_sitting-03_video-senior-fellow-side-a_2027-02-02.webm
+     2027-ruiz-eleanor_sitting-03_video-senior-fellow-side-b_2027-02-02.webm
+     2027-ruiz-eleanor_sitting-03_video-scholar-side-a_2027-02-02.webm
+     2027-ruiz-eleanor_sitting-03_video-scholar-side-b_2027-02-02.webm
      2027-ruiz-eleanor_sitting-03_sitting-record_2027-02-02.json
    ```
 
-   The record holds the start and end times, the duration, the SHA-512 of the master and
-   which channel is whose. Names follow Stephen's rules: the Season key
-   (`{convocation year}-{surname}-{given name}`, lowercase, accents dropped) starts every
-   file, Sitting numbers are two digits, dates are YYYY-MM-DD.
-4. **The cloud copy.** The same files go to the Senior Fellow's own Dropbox, into the app's
-   own folder (Dropbox → Apps → the app's name → `vault/...`). Each file is checked against
-   Dropbox's own hash of what it stored.
-5. **The email.** The app tells the Sondage server only when the Sitting started and
+   The record holds the start and end of the Sitting and of each side, durations, the
+   SHA-512 of every file, how each video was made, and which channel is whose. Names follow
+   Stephen's rules: the Season key (`{convocation year}-{surname}-{given name}`, lowercase,
+   accents dropped) starts every file, Sitting numbers are two digits, dates are
+   YYYY-MM-DD. **The `-side-a` and `video-…` parts are ours, to confirm with Stephen.**
+   A side recorded in two goes (a dropped call) has `-side-a`, then `-side-a-2`.
+   Size: about 2.5 GB for two full sides (about 1 GB of raw audio, the rest video).
+5. **The cloud copy: a synced folder.** On the first sign-in the app looks for the folders
+   that Google Drive for desktop, Dropbox, OneDrive or iCloud Drive keep in step with the
+   cloud, and offers one button: **Keep them in my Google Drive**. Sittings are then filed
+   in `My Drive/vault/...`, and the Google Drive app uploads them on its own. Sondage never
+   signs in to anyone's cloud. Help shows where Sittings go and can change it
+   (**Choose another folder…**). Connecting Dropbox directly (below) still works if
+   `DROPBOX_APP_KEY` is set.
+6. **The email.** The app tells the Sondage server only when the Sitting started and
    stopped. The server sends the Senior Fellow a fixed-template email: date, times, who
    took part, and that it was a live conversation between two people with no AI. **The
    wording in `web/app/views/sitting_mailer/` is a placeholder until Stephen supplies
    Sondage's own.**
-6. **The Scholar keeps nothing.** Once the Senior Fellow's computer has filed the master,
+7. **The Scholar keeps nothing.** Once the Senior Fellow's computer has filed the masters,
    the Scholar's browser deletes its copy.
 
 Anything that can't finish (no internet, the computer asleep) waits in the app's outbox
 and is retried every few minutes and at the next start. The Senior Fellow's Season (names
 and Convocation year) is set when they're added, or on their page in the admin site.
 
-**Not decided yet (questions for Stephen):** whether the master should be two channels or
-one mixed track; whether each new Sitting should be a new OCFL version (`v2`, `v3`...)
+**Not decided yet (questions for Stephen):** the names for sides and videos (above); how
+the vinyl vendor gets the files (the Senior Fellow could share the Sitting's folder in their
+Google Drive with the vendor, read-only, alongside the cover art and certificate Sondage
+makes); whether the master should be two channels or one mixed track; whether each new Sitting should be a new OCFL version (`v2`, `v3`...)
 with an inventory, as OCFL proper requires, rather than every Sitting under `v1`; and the
 email's wording. Clock differences between the two computers aren't corrected, so the
 two channels can be a fraction of a second apart.
@@ -128,7 +154,7 @@ same list from the server. A switched-off feature's pages answer "not found".
 | `recordings_vault` | My recordings, listening and certificates in the app |
 | `device_check` | The headphone and microphone steps before a Sitting |
 | `room_checklist` | The Scholar's room checklist and test clip |
-| `record_video` | Recording video (otherwise video is live only) |
+| `record_video` | Recording video in the full product (the first version always keeps it) |
 
 The tests run with everything on (`web/test`), except where they test the first version.
 

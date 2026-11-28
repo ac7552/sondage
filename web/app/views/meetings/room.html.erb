@@ -11,7 +11,9 @@
      data-relay-only="<%= CallRelay.relay_only? %>"
      data-home-url="<%= root_path %>"
      data-features="<%= Feature.enabled.join(",") %>"
-     data-minutes="<%= Rails.configuration.x.sitting_minutes %>">
+     data-minutes="<%= Rails.configuration.x.sitting_minutes %>"
+     data-side-minutes="<%= Rails.configuration.x.side_minutes %>"
+     data-sides="<%= Rails.configuration.x.sides %>">
   <header class="room-bar">
     <%= link_to root_path, class: "brand" do %><span class="wordmark">Sondage</span><% end %>
     <span class="room-title"><%= @meeting.title %></span>
@@ -64,7 +66,11 @@
         <p class="small muted" id="h-wait">The button turns on when <%= @fellow.display_name.split.first %>'s app is connected.</p>
         <button class="danger" id="h-end" hidden>End interview and save</button>
       </div>
-      <p class="small muted">You start and end the recording. <%= @fellow.display_name.split.first %>'s app saves it on their computer and shows them a large "Recording" sign.</p>
+      <% if feature?(:sealed_capsules) %>
+        <p class="small muted">You start and end the recording. <%= @fellow.display_name.split.first %>'s app saves it on their computer and shows them a large "Recording" sign.</p>
+      <% else %>
+        <p class="small muted">Like a cassette: recording starts when <%= @fellow.display_name.split.first %> connects. Each side runs up to <%= Rails.configuration.x.side_minutes.to_i.nonzero? || Rails.configuration.x.side_minutes %> minutes and stops by itself<% if Rails.configuration.x.sides > 1 %>; after a short pause, either of you starts the next side<% end %>. Either of you can stop. The recording is kept on <%= @fellow.display_name.split.first %>'s computer.</p>
+      <% end %>
       <details open>
         <summary class="eyebrow">Your questions</summary>
         <div class="notes"><%= simple_format(@meeting.historian_notes.presence || "You haven't written questions for this interview yet.") %></div>

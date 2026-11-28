@@ -1,13 +1,14 @@
 // End to end, the first version (Sondage Resounder), as it would happen:
 //   The Senior Fellow signs in and presses Connect. The Scholar joins from the browser.
-//   They talk; recording runs throughout. The Scholar presses Stop. The two-channel
-//   master and Sitting record are filed on the Fellow's desktop under Stephen's names,
-//   the Sondage server is told (for the confirming email), and the Scholar's copy is
-//   deleted.
+//   Side A records by itself and stops by itself at the end of the side. After a
+//   pause, the Scholar presses Start Side B; it too stops by itself, and the Sitting
+//   is saved. Each side's two-channel master, both cameras' video and the Sitting
+//   record are filed on the Fellow's computer under Stephen's names, the Sondage
+//   server is told (for the confirming email), and the Scholar's copy is deleted.
 //
-// Run the stand-in server with every extra feature off and a short Sitting:
-//   SONDAGE_FEATURES= SITTING_MINUTES=1 node server.mjs &
-//   node e2e-sitting.mjs            (RECORD_SECONDS=25 by default)
+// Run the stand-in server with every extra feature off and short sides:
+//   SONDAGE_FEATURES= SIDE_MINUTES=0.25 node server.mjs &
+//   node e2e-sitting.mjs
 import { _electron as electron, chromium } from "playwright-core";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,7 +17,6 @@ import crypto from "node:crypto";
 const SP = path.dirname(new URL(import.meta.url).pathname);
 const OUT = path.join(SP, "out");
 const DESK = path.resolve(SP, "../desktop");
-const RECORD_SECONDS = +(process.env.RECORD_SECONDS || 25);
 const archive = path.join(OUT, "sitting-desktop", "vault");
 const userData = path.join(OUT, "sitting-userdata");
 for (const p of [path.join(OUT, "sitting-desktop"), userData]) fs.rmSync(p, { recursive: true, force: true });
@@ -42,8 +42,8 @@ await win.fill('#signin-form [name="password"]', "sondage-demo-2026");
 await shot(win, "1-signin");
 await win.click('#signin-form button[type="submit"]');
 // With a Dropbox app configured, a new computer first asks where Sittings are kept.
-await win.waitForSelector("#view-storage:not([hidden]) #storage-connect, #view-home:not([hidden]) [data-join]", { timeout: 20000 });
-if (await win.isVisible("#storage-connect")) {
+await win.waitForSelector("#view-storage:not([hidden]), #view-home:not([hidden]) [data-join]", { timeout: 20000 });
+if (await win.isVisible("#view-storage")) {
   step("storage setup: " + (await win.textContent("#storage-list")).replace(/\s+/g, " ").trim());
   await shot(win, "1b-storage");
   await win.click("#storage-skip"); // a real setup presses Connect my Dropbox
@@ -72,28 +72,45 @@ await hist.click("#join");
 step("Scholar is in the room");
 
 // ---------------------------------------------------------------- one click: Connect
+const deckState = () => win.$eval("#deck", (d) => d.dataset.state);
+const counter = () => win.$eval("#deck-counter", (d) => d.dataset.text);
 await win.click("#home-card [data-join]");
 await win.waitForSelector("#view-room:not([hidden])", { state: "attached" });
-await win.waitForFunction(() => document.getElementById("rec-banner").textContent === "Recording", null, { timeout: 30000 });
-step("connected, and recording started by itself");
-await hist.waitForFunction(() => /Recording/.test(document.getElementById("rec-state").textContent), null, { timeout: 15000 });
+await win.waitForFunction(() => document.getElementById("deck").dataset.state === "recording", null, { timeout: 30000 });
+step("connected, and Side A started recording by itself");
+await hist.waitForFunction(() => /Recording · Side A/.test(document.getElementById("rec-state").textContent), null, { timeout: 15000 });
 if (!(await hist.isHidden("#h-start"))) fail("the Scholar shouldn't need a Start recording button");
-const countdown = await win.textContent("#timer");
-step(`countdown on the Fellow's screen: ${countdown}; on the Scholar's: ${await hist.textContent("#timer")}`);
-if (!/^0:5\d$|^1:00$/.test(countdown)) fail(`expected a one-minute countdown, saw ${countdown}`);
-await win.waitForTimeout(2500);
-await shot(win, "3-sitting");
+step(`counter on the Fellow's recorder: ${await counter()} (side ${await win.textContent("#cassette-side")}); on the Scholar's page: ${await hist.textContent("#timer")}`);
+if (!/^00:1[0-5]$/.test(await counter())) fail(`expected a fifteen-second side, saw ${await counter()}`);
+await win.waitForTimeout(4000);
+await shot(win, "3-side-a");
 await shot(hist, "3-scholar");
 
-await win.waitForTimeout(RECORD_SECONDS * 1000);
-step(`after ${RECORD_SECONDS}s: "${await win.textContent("#room-status")}"; countdown ${await win.textContent("#timer")}`);
+// ---------------------------------------------------------------- Side A stops by itself; a pause
+await win.waitForFunction(() => document.getElementById("deck").dataset.state === "break", null, { timeout: 40000 });
+step(`end of Side A: "${await win.textContent("#room-status")}"`);
+await hist.waitForFunction(() => !document.getElementById("h-start").hidden, null, { timeout: 20000 });
+const turn = (await hist.textContent("#h-start")).trim();
+step(`Scholar's page: "${await hist.textContent("#rec-state")}", button "${turn}"`);
+if (turn !== "Start Side B") fail(`the Scholar's button should say Start Side B, not ${turn}`);
+if (!(await win.isVisible("#start-rec")) || (await win.textContent("#start-rec")).trim() !== "Record Side B") fail("the Fellow should be offered Record Side B");
+await shot(win, "4-pause");
+await win.waitForTimeout(3000); // the pause: nothing is recorded
 
-// ---------------------------------------------------------------- the Scholar presses Stop
-if ((await hist.textContent("#h-end")).trim() !== "Stop") fail("the Scholar's button should say Stop");
-await hist.click("#h-end");
+// ---------------------------------------------------------------- the Scholar turns the tape over
+await hist.click("#h-start");
+await win.waitForFunction(() => document.getElementById("deck").dataset.state === "recording", null, { timeout: 20000 });
+await win.waitForTimeout(800);
+if ((await win.textContent("#cassette-side")) !== "B") fail("the cassette should show Side B");
+step(`Side B recording; counter ${await counter()}`);
+await hist.waitForFunction(() => /Side B/.test(document.getElementById("rec-state").textContent), null, { timeout: 15000 });
+await win.waitForTimeout(3000);
+await shot(win, "5-side-b");
+
+// ---------------------------------------------------------------- Side B stops by itself, and it's saved
 await win.waitForFunction(() => /Your Sitting is saved|We need a little help/.test(document.getElementById("seal-title").textContent), null, { timeout: 120000 });
 const err = await win.$eval("#seal-error", (e) => (e.hidden ? null : e.textContent));
-await shot(win, "4-saved");
+await shot(win, "6-saved");
 if (err) fail("delivery failed: " + err);
 step("saved: " + (await win.textContent("#seal-lede")));
 step("steps: " + (await win.$$eval("#seal-steps li", (lis) => lis.map((l) => `${l.dataset.label} [${l.className}] ${l.querySelector(".say").textContent}`).join(" | "))));
@@ -101,33 +118,51 @@ step("steps: " + (await win.$$eval("#seal-steps li", (lis) => lis.map((l) => `${
 // ---------------------------------------------------------------- the files, by Stephen's names
 const dir = path.join(archive, "sondage-archive/2027-ruiz-eleanor/v1/content/03-sittings/sitting-03");
 const files = fs.readdirSync(dir).sort();
-step("filed: " + path.relative(path.join(OUT, "sitting-desktop"), dir) + "/ " + files.join(", "));
+step("filed: " + path.relative(path.join(OUT, "sitting-desktop"), dir) + "/\n    " + files.map((f) => `${f} (${(fs.statSync(path.join(dir, f)).size / 1e6).toFixed(1)} MB)`).join("\n    "));
 const today = new Date();
 const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-const masterName = `2027-ruiz-eleanor_sitting-03_master_${day}.wav`;
-const recordName = `2027-ruiz-eleanor_sitting-03_sitting-record_${day}.json`;
-if (JSON.stringify(files) !== JSON.stringify([masterName, recordName].sort())) fail(`unexpected files: ${files}`);
+const base = `2027-ruiz-eleanor_sitting-03`;
+const expected = [
+  `${base}_master-side-a_${day}.wav`, `${base}_master-side-b_${day}.wav`,
+  `${base}_video-senior-fellow-side-a_${day}.webm`, `${base}_video-senior-fellow-side-b_${day}.webm`,
+  `${base}_video-scholar-side-a_${day}.webm`, `${base}_video-scholar-side-b_${day}.webm`,
+  `${base}_sitting-record_${day}.json`,
+];
+for (const f of expected) if (!files.includes(f)) fail(`missing ${f}`);
+if (files.some((f) => !/^[a-z0-9_.-]+$/.test(f))) fail("names must be lowercase, hyphens and underscores");
 
-const wav = fs.readFileSync(path.join(dir, masterName));
-const record = JSON.parse(fs.readFileSync(path.join(dir, recordName), "utf8"));
-const sha = crypto.createHash("sha512").update(wav).digest("hex");
-if (record.sha512 !== sha) fail("the Sitting record's SHA-512 doesn't match the master");
-const fmt = wav.readUInt16LE(20), channels = wav.readUInt16LE(22), rate = wav.readUInt32LE(24), bits = wav.readUInt16LE(34);
-const dataBytes = wav.readUInt32LE(54);
-const samples = new Float32Array(wav.buffer.slice(wav.byteOffset + 58, wav.byteOffset + 58 + dataBytes));
-const rms = (ch) => { let s = 0, n = 0; for (let i = ch; i < samples.length; i += 2) { s += samples[i] * samples[i]; n++; } return Math.sqrt(s / n); };
-const seconds = samples.length / 2 / rate;
-step(`master: ${fmt === 3 ? "float" : fmt}, ${bits}-bit, ${channels} channels, ${rate} Hz, ${seconds.toFixed(1)}s; left (Senior Fellow) RMS ${rms(0).toFixed(4)}, right (Scholar) RMS ${rms(1).toFixed(4)}`);
-if (fmt !== 3 || bits !== 32 || channels !== 2) fail("the master should be 32-bit float, two channels");
-if (!(rms(0) > 0.001 && rms(1) > 0.001)) fail("both voices should be in the master");
-if (Math.abs(seconds - record.duration_seconds) > 0.01) fail("the record's duration doesn't match");
-step("record: " + JSON.stringify({ started_at: record.started_at, ended_at: record.ended_at, duration_seconds: record.duration_seconds, channels: record.channels }));
+const record = JSON.parse(fs.readFileSync(path.join(dir, `${base}_sitting-record_${day}.json`), "utf8"));
+for (const [i, side] of record.sides.entries()) {
+  const wav = fs.readFileSync(path.join(dir, side.master_file));
+  if (crypto.createHash("sha512").update(wav).digest("hex") !== side.sha512) fail(`${side.side}: the record's SHA-512 doesn't match the master`);
+  const fmt = wav.readUInt16LE(20), channels = wav.readUInt16LE(22), rate = wav.readUInt32LE(24), bits = wav.readUInt16LE(34);
+  const dataBytes = wav.readUInt32LE(54);
+  const samples = new Float32Array(wav.buffer.slice(wav.byteOffset + 58, wav.byteOffset + 58 + dataBytes));
+  const rms = (ch) => { let s = 0, n = 0; for (let k = ch; k < samples.length; k += 2) { s += samples[k] * samples[k]; n++; } return Math.sqrt(s / n); };
+  const seconds = samples.length / 2 / rate;
+  step(`${side.side}: ${fmt === 3 ? "float" : fmt}, ${bits}-bit, ${channels} channels, ${rate} Hz, ${seconds.toFixed(1)}s; left (Senior Fellow) RMS ${rms(0).toFixed(4)}, right (Scholar) RMS ${rms(1).toFixed(4)}`);
+  if (fmt !== 3 || bits !== 32 || channels !== 2) fail("the master should be 32-bit float, two channels");
+  if (!(rms(0) > 0.001 && rms(1) > 0.001)) fail(`both voices should be on ${side.side}`);
+  if (Math.abs(seconds - side.duration_seconds) > 0.01) fail("the record's duration doesn't match");
+  if (seconds < 13 || seconds > 17) fail(`${side.side} should be about fifteen seconds, was ${seconds}`);
+  if (side.side !== `Side ${"AB"[i]}`) fail("sides out of order");
+  for (const v of side.video) {
+    const buf = fs.readFileSync(path.join(dir, v.file));
+    if (crypto.createHash("sha512").update(buf).digest("hex") !== v.sha512) fail(`${v.file}: SHA-512 doesn't match`);
+    if (buf.readUInt32BE(0) !== 0x1a45dfa3) fail(`${v.file} isn't a WebM file`);
+  }
+  step(`  video: ${side.video.map((v) => `${v.who} (${(v.bytes / 1e6).toFixed(1)} MB, ${v.how.split(" (")[0].toLowerCase()})`).join("; ")}`);
+}
+step("record: " + JSON.stringify({ started_at: record.started_at, ended_at: record.ended_at, duration_seconds: record.duration_seconds, format: record.format, sides: record.sides.map((x) => [x.side, x.started_at, x.ended_at]) }));
+// The pause between sides isn't recorded.
+const gap = (new Date(record.sides[1].started_at) - new Date(record.sides[0].ended_at)) / 1000;
+if (gap < 2) fail(`expected a pause between the sides, saw ${gap}s`);
+step(`pause between sides: ${gap.toFixed(1)}s, not recorded`);
 
 // Nothing left behind on the Fellow's side but the filed copy; no video kept.
 const staging = path.join(userData, "staging");
 const left = fs.existsSync(staging) ? fs.readdirSync(staging) : [];
 if (left.length) fail(`staging wasn't cleaned up: ${left}`);
-if (fs.readdirSync(dir).some((f) => /webm/.test(f))) fail("video should not be recorded");
 
 // ---------------------------------------------------------------- the server, and the Scholar's copy
 const reported = await (await fetch("http://localhost:3999/test/sittings")).json();
@@ -144,12 +179,12 @@ const leftover = await hist.evaluate(async () => {
 });
 if (leftover.length) fail(`the Scholar's browser still holds: ${leftover}`);
 step("the Scholar's browser holds nothing");
-await shot(hist, "5-scholar-done");
+await shot(hist, "7-scholar-done");
 
 await win.click("#seal-home");
 await win.waitForSelector("#view-home:not([hidden]) .feature");
 step("home afterwards: " + (await win.textContent("#home-card")).replace(/\s+/g, " ").trim());
-await shot(win, "6-home-after");
+await shot(win, "8-home-after");
 
 await app.close();
 await chrome.close();
