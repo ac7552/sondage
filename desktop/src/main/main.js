@@ -18,6 +18,7 @@ import { openAndVerify, readReceipt, checkAgainstReceipt, expectedFromReceipt } 
 import { certificateHtml } from "../core/certificate.js";
 import { sittingNames, groupSides, joinChunks, writeMaster, sittingRecord, fileSitting } from "../core/sitting.js";
 import { detectSyncFolders, syncedBy as syncedFolder } from "../core/syncfolders.js";
+import { buildOrderPackage } from "../core/producer.js";
 import { Dropbox, startAuthorization, exchangeCode, REDIRECT_PORT, sittingsThatFit, VIDEO_MBPS } from "../core/dropbox.js";
 import http from "node:http";
 
@@ -576,6 +577,60 @@ handle("storage:connect", async () => {
 handle("storage:disconnect", async () => {
   await dropbox()?.revoke().catch(() => {});
   store.deleteSecret("dropbox");
+  return true;
+});
+
+// ---------------------------------------------------------------- a record, cassette or VHS tape, made by a producer
+//
+// The Senior Fellow presses one button. This makes a copy of the Sitting ready for
+// pressing (see core/producer.js), puts it in their Dropbox, and shares that one
+// folder with a link that only the producer is sent. Their masters and everything
+// else stay private. Once the producer has the files, the link is removed.
+
+const orderProgress = (msg) => BrowserWindow.getAllWindows()[0]?.webContents.send("order:progress", msg);
+
+handle("order:send", async ({ order, seasonKey }) => {
+  const names = sittingNames({ seasonKey, sitting: order.sitting, date: new Date() });
+  const sittingDir = path.join(store.config().archiveDir, ...names.folder);
+  if (!fs.existsSync(sittingDir)) throw new Error(`Sitting ${String(order.sitting).padStart(2, "0")} isn't on this computer. Please call Sondage.`);
+  orderProgress({ step: "make" });
+  const pkg = await buildOrderPackage({ sittingDir, order, onProgress: (p) => orderProgress({ step: "make", ...p }) });
+  const files = pkg.files.map(({ name, sha512, bytes, what }) => ({ name, sha512, bytes, what }));
+  const client = dropbox();
+  // Without a Dropbox connection, the folder is ready here for a helper to share.
+  if (!client) return { url: null, dir: pkg.dir, folder: pkg.folderName, files };
+
+  const remote = `/vault/${names.folder.join("/")}/${pkg.folderName}`;
+  const total = pkg.files.reduce((n, f) => n + f.bytes, 0);
+  const space = await client.space().catch(() => null);
+  if (space && space.free < total) {
+    const full = new Error("Your Dropbox doesn't have room for the copy. Please ask your family or Sondage to add space.");
+    full.full = true;
+    throw full;
+  }
+  let sent = 0;
+  for (const f of pkg.files) {
+    orderProgress({ step: "upload", name: f.name, done: sent, total });
+    await client.upload(f.local, `${remote}/${f.name}`, { onProgress: (done) => orderProgress({ step: "upload", name: f.name, done: sent + done, total }) });
+    sent += f.bytes;
+  }
+  orderProgress({ step: "share" });
+  const url = await client.share(remote);
+  store.writeConfig({ orderLinks: { ...(store.config().orderLinks || {}), [order.id]: url } });
+  return { url, dir: pkg.dir, folder: pkg.folderName, remote, files };
+});
+
+// The producer has the files: the link stops working.
+handle("order:unshare", async ({ orderId, url }) => {
+  const link = url || store.config().orderLinks?.[orderId];
+  if (link) {
+    const client = dropbox();
+    if (!client) throw new Error("Dropbox isn't connected, so the link can't be removed from here.");
+    await client.unshare(link);
+  }
+  const links = { ...(store.config().orderLinks || {}) };
+  delete links[orderId];
+  store.writeConfig({ orderLinks: links });
   return true;
 });
 

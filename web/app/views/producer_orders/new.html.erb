@@ -1,0 +1,28 @@
+<% page_title "Order a record or tape" %>
+<div class="narrow">
+  <p class="eyebrow"><%= @fellow.display_name %></p>
+  <h1>Order a record or tape</h1>
+  <p class="lede">The producer makes it from one Sitting: each 22-minute side becomes one side of the record or tape. <%= @fellow.display_name.split.first %>'s app sends them a copy ready for pressing, shared from <%= @fellow.display_name.split.first %>'s own Dropbox. Sondage never holds the recording.</p>
+  <%= error_summary(@order) %>
+  <% sittings = @fellow.interviews.where(status: "sealed").order(:part) %>
+  <% producers = User.where(role: "producer").order(:name) %>
+  <% if sittings.empty? %>
+    <p class="flash alert">There's no finished Sitting to make it from yet.</p>
+  <% elsif producers.empty? %>
+    <p class="flash alert">No producer has an account yet. Add one with the role "producer".</p>
+  <% else %>
+    <%= form_with model: [@fellow, @order], url: fellow_producer_orders_path(@fellow), class: "stack" do |f| %>
+      <div class="row">
+        <div class="field"><%= f.label :medium, "What to make" %><%= f.select :medium, ProducerOrder::FORMATS.map { |k, v| [v, k] } %></div>
+        <div class="field"><%= f.label :copies %><%= f.number_field :copies, min: 1, max: 50 %></div>
+      </div>
+      <div class="row">
+        <div class="field"><%= f.label :meeting_id, "From" %><%= f.select :meeting_id, sittings.map { |m| ["Sitting #{format('%02d', m.part || 1)} · #{m.title}", m.id] } %></div>
+        <div class="field"><%= f.label :producer_id, "Producer" %><%= f.select :producer_id, producers.map { |u| [u.name, u.id] } %></div>
+      </div>
+      <div class="field"><%= f.label :ship_to, "Post the copies to (one address per paragraph)" %><%= f.text_area :ship_to, rows: 6, placeholder: "Eleanor Ruiz\n12 Elm Street\nSpringfield, IL 62704\n\nMarco Ruiz\n…" %></div>
+      <div class="field"><%= f.label :notes, "Notes for the producer" %><%= f.text_area :notes, rows: 3 %></div>
+      <div class="actions"><%= f.submit "Place the order", class: "primary" %><%= link_to "Cancel", fellow_path(@fellow), class: "link" %></div>
+    <% end %>
+  <% end %>
+</div>

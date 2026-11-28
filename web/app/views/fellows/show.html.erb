@@ -58,6 +58,18 @@
       </div>
     <% end %>
 
+    <% if feature?(:producer_orders) && (current_user.admin? || @fellow.producer_orders.any?) %>
+      <h2>Records and tapes</h2>
+      <% @fellow.producer_orders.includes(:producer, :meeting).newest_first.each do |o| %>
+        <article class="card">
+          <p class="eyebrow">Order <%= o.id %> · Sitting <%= format("%02d", o.sitting || 1) %> · <%= o.producer.name %></p>
+          <h3><%= link_to "#{o.medium_name}, #{o.copies} #{o.copies == 1 ? 'copy' : 'copies'}", producer_order_path(o) %></h3>
+          <p class="small"><span class="tag <%= 'good' if o.status == 'shipped' %>"><%= o.status_label %></span></p>
+        </article>
+      <% end %>
+      <% if current_user.admin? %><div class="actions"><%= link_to "Order a record or tape", new_fellow_producer_order_path(@fellow), class: "button quiet" %></div><% end %>
+    <% end %>
+
     <% if feature?(:intake) %>
     <h2>Intake answers</h2>
     <dl class="facts">

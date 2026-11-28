@@ -8,6 +8,11 @@ class Api::V1::MeController < Api::V1::BaseController
       features: Feature.enabled,
       sitting: { minutes: Rails.configuration.x.sitting_minutes, side_minutes: Rails.configuration.x.side_minutes, sides: Rails.configuration.x.sides },
       storage: { dropbox_app_key: Rails.configuration.x.dropbox_app_key },
+      # Records and tapes on order. The link is sent back only when it's time to take it down.
+      orders: (Feature.enabled?(:producer_orders) && fellow ? fellow.producer_orders.includes(:producer, :meeting).newest_first.map { |o|
+        { id: o.id, format: o.medium, copies: o.copies, sitting: o.sitting, status: o.status, producer: { name: o.producer.name },
+          remove_link: o.remove_link?, share_url: (o.share_url if o.remove_link?) }
+      } : []),
       fellow: fellow && {
         id: fellow.id, name: fellow.display_name, stage: fellow.stage, season: fellow.season, signing_public_key: user.signing_public_key, age_recipient: fellow.age_recipient,
         safety_contacts: fellow.safety_contacts.map { |c| { id: c.id, name: c.name, email: c.email, role: c.role, heir: c.heir } },

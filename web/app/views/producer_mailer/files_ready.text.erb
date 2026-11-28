@@ -1,0 +1,10 @@
+Hello <%= @order.producer.first_name %>,
+
+The files for order <%= @order.id %> are ready: a <%= @order.medium_name.downcase %> of Sitting <%= format("%02d", @order.sitting || 1) %>, <%= @order.copies %> <%= @order.copies == 1 ? "copy" : "copies" %>.
+
+Open the order to download them and see where to post the copies:
+<%= producer_order_url(@order) %>
+
+Please press "Files received and checked" once you have them, so the sharing link can be taken down.
+
+Sondage

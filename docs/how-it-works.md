@@ -136,6 +136,51 @@ with an inventory, as OCFL proper requires, rather than every Sitting under `v1`
 email's wording. Clock differences between the two computers aren't corrected, so the
 two channels can be a fraction of a second apart.
 
+## Records, cassettes and VHS tapes (premium)
+
+Switched on with `producer_orders`. A producer makes a vinyl record, cassette or VHS tape
+of one Sitting; each 22-minute side becomes one side of the record or tape.
+
+1. **Sondage takes the order** on the Senior Fellow's page (Records and tapes → Order a
+   record or tape): what to make, how many, which Sitting, which producer, and the
+   addresses to post the copies to. Producers have their own accounts (role `producer`)
+   and see only their orders.
+2. **The Senior Fellow presses one button**, "Send it to Northside Pressing", on their
+   home screen. The app makes a copy ready for pressing, beside the Sitting:
+
+   ```
+   sitting-03/for-producer-order-1042/
+     2027-ruiz-eleanor_sitting-03_press-side-a_2027-02-02.wav
+     2027-ruiz-eleanor_sitting-03_press-side-b_2027-02-02.wav
+     2027-ruiz-eleanor_sitting-03_order-1042_2027-02-02.json
+   ```
+
+   The masters keep each voice on its own channel, which would put the Senior Fellow in
+   one speaker and the Scholar in the other on a record. So each **press** file has both
+   voices in the centre, raised so the loudest moment is at -1 dBFS (by at most 24 dB),
+   and is otherwise untouched: 24-bit stereo WAV at the recording's own rate. For VHS the
+   folder also gets each camera's video. The order sheet lists every file with its
+   SHA-512. A master that has changed since it was recorded stops the order.
+3. **Shared from their own Dropbox, one folder only.** The app uploads that folder and
+   creates a view-only link to it, which goes to Sondage and from there to the producer
+   (by email and on their order page). The masters and every other Sitting stay
+   private. Without a Dropbox connection, the folder is ready on the computer and a
+   helper shares it and pastes the link on the order page.
+4. **The producer works through the order page**: open the files, "Files received and
+   checked", "It's made", "Posted", and "I've deleted my copy of the files". Each step is
+   in the audit log.
+5. **The link comes down** once the producer has the files: the app sees it in
+   `/api/v1/me` and removes the link in Dropbox, then tells Sondage.
+
+Sondage never holds the recording, only the order and (while the producer needs it)
+the link. Sharing needs the Dropbox app's `sharing.write` permission: in the Dropbox App
+Console, under Permissions, tick **sharing.write** and submit. A Dropbox connected
+before this needs connecting again (Help → Disconnect, then Connect).
+
+Not decided yet: the producer's file specifications (ask the vendor), the cover art and
+certificate Sondage supplies, and whether VHS should get one finished video (both faces,
+Side A then B) made by the app rather than the separate camera files.
+
 ## Feature switches
 
 Everything beyond the first version is switched off unless named in `SONDAGE_FEATURES` on
@@ -155,6 +200,7 @@ same list from the server. A switched-off feature's pages answer "not found".
 | `device_check` | The headphone and microphone steps before a Sitting |
 | `room_checklist` | The Scholar's room checklist and test clip |
 | `record_video` | Recording video in the full product (the first version always keeps it) |
+| `producer_orders` | Records, cassettes and VHS tapes made by a producer (premium) |
 
 The tests run with everything on (`web/test`), except where they test the first version.
 

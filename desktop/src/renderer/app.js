@@ -484,7 +484,118 @@ async function renderFirstVersionHome(next, done) {
   if (space && space.sittings < 1) note = `<p class="problem">Your Dropbox is full. Your Sittings are still saved on this computer. Please ask your family or Sondage to add space to your Dropbox.</p>`;
   else if (space && space.sittings < 2) note = `<p class="small">Your Dropbox has room for about one more Sitting. Please ask your family or Sondage to add space soon.</p>`;
   else if (pending) note = `<p class="small">Still copying to your Dropbox. It will finish on its own when the internet is on.</p>`;
-  $("#home-card").innerHTML = card + note;
+  $("#home-card").innerHTML = card + note + orderCards();
+  removeFinishedLinks();
+}
+
+// ---------------------------------------------------------------- a record, cassette or VHS tape
+
+const FORMAT_WORDS = { vinyl: "vinyl record", cassette: "cassette", vhs: "VHS tape" };
+function orderCards() {
+  if (!on("producer_orders")) return "";
+  return (state.me.orders || []).map((o) => {
+    const what = FORMAT_WORDS[o.format] || o.format;
+    const who = o.producer?.name || "the producer";
+    const copies = o.copies > 1 ? `${o.copies} copies` : "One copy";
+    let line, button = "";
+    if (o.status === "ordered") {
+      line = `${copies} of Sitting ${pad2(o.sitting)}, made by ${esc(who)}. When you're ready, send them your recording.`;
+      button = `<button class="primary" data-order-send="${o.id}">Send it to ${esc(who)}</button>`;
+    } else if (o.status === "files_sent") line = `Sent to ${esc(who)}. They will let Sondage know when it has arrived.`;
+    else if (o.status === "received") line = `${esc(who)} has your recording and is making it. The sharing link has been taken down.`;
+    else if (o.status === "made") line = `${esc(who)} has made it. It will be posted soon.`;
+    else line = "It's in the post.";
+    return `<section class="feature order-card"><div class="feature-text"><div>
+      <p class="label">Your ${esc(what)}</p>
+      <p class="with">${line}</p>${button}</div></div></section>`;
+  }).join("");
+}
+
+// Once the producer has the files, take the link down (Sondage asks for it in /me).
+async function removeFinishedLinks() {
+  for (const o of state.me.orders || []) {
+    if (!o.remove_link) continue;
+    try {
+      await S.order.unshare(o.id, o.share_url);
+      await S.api("POST", `/api/v1/orders/${o.id}/link_removed`);
+    } catch (ex) {
+      console.warn("Couldn't remove the sharing link yet", ex);
+    }
+  }
+}
+
+function orderSteps(who) {
+  return [
+    ["make", "Making a copy ready for the record", "Both voices in the middle, at a good level. Your own recording stays as it is."],
+    ["upload", "Putting the copy in your Dropbox", ""],
+    ["share", `Sharing it with ${who} only`, ""],
+    ["tell", "Telling Sondage it has been sent", ""],
+  ];
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-order-send]");
+  if (b) sendOrder(Number(b.dataset.orderSend));
+});
+let orderSending = null;
+S.order.onProgress((m) => {
+  if (!orderSending) return;
+  // Progress can arrive after a step has finished: never move a step backwards.
+  const fwd = (id, status, say) => { if ($(`#seal-steps li[data-step="${id}"]`)?.className !== "done") step(id, status, say); };
+  if (m.step === "make" && m.of) fwd("make", "active", `Side ${String.fromCharCode(65 + m.index)} of ${m.of === 2 ? "two" : m.of}…`);
+  if (m.step === "upload") {
+    fwd("make", "done", "Ready.");
+    fwd("upload", "active", m.total ? `${Math.floor((m.done / m.total) * 100)}%` : "");
+  }
+  if (m.step === "share") {
+    fwd("upload", "done", "Arrived, and checked.");
+    fwd("share", "active");
+  }
+});
+async function sendOrder(id) {
+  const o = (state.me.orders || []).find((x) => x.id === id);
+  if (!o || orderSending) return;
+  const who = o.producer?.name || "the producer";
+  orderSending = o;
+  show("seal");
+  $("#seal-title").textContent = `Sending to ${who}…`;
+  $("#seal-lede").textContent = "This can take a while. You can leave this window open and do other things.";
+  $("#seal-steps").innerHTML = orderSteps(who).map(([sid, label, say]) => `<li data-step="${sid}" data-label="${esc(label)}"><span class="mark"></span><span>${esc(label)}<span class="say">${esc(say)}</span></span></li>`).join("");
+  $("#seal-tech").innerHTML = "";
+  $("#seal-bar").style.width = "0%";
+  for (const x of ["seal-nudge", "seal-error", "seal-home", "seal-stuck"]) $(`#${x}`).hidden = true;
+  try {
+    step("make", "active");
+    const r = await S.order.send({ id: o.id, format: o.format, sitting: o.sitting, copies: o.copies, producer: who }, state.me.fellow?.season?.key);
+    step("make", "done", "Ready.", `${r.folder}: ${r.files.map((f) => f.name).join(" · ")}`);
+    if (!r.url) {
+      // No Dropbox connection here: the copy is ready in its folder for a helper to share.
+      $('#seal-steps li[data-step="upload"]')?.remove();
+      step("share", "waiting", `The copy is ready in the folder "${r.folder}". Please ask your Sondage helper to share it with ${who}.`);
+    } else {
+      step("upload", "done", "Arrived, and checked.");
+      step("share", "done", `Only people with the link can see it, and only this copy. It will be taken down once ${who} has it.`);
+    }
+    step("tell", "active");
+    await S.api("POST", `/api/v1/orders/${o.id}/files`, { share_url: r.url, folder: r.folder, files: r.files });
+    step("tell", "done", "Done.");
+    $("#seal-title").textContent = r.url ? `Sent to ${who}.` : "The copy is ready.";
+    $("#seal-lede").textContent = r.url ? `They will make your ${FORMAT_WORDS[o.format] || o.format} and post it. Your own recording stays with you.` : "Your Sondage helper will finish sending it.";
+    $("#seal-bar").style.width = "100%";
+    $("#seal-home").textContent = "Go to my home page";
+    $("#seal-home").dataset.go = "home";
+    $("#seal-home").hidden = false;
+  } catch (ex) {
+    const active = $("#seal-steps li.active");
+    if (active) active.className = "failed";
+    $("#seal-title").textContent = "We need a little help";
+    $("#seal-lede").textContent = "Nothing has been sent. Your recording is safe. Please call your Sondage helper.";
+    $("#seal-error").textContent = ex.message;
+    $("#seal-error").hidden = false;
+    $("#seal-stuck").hidden = false;
+    console.error(ex);
+  } finally {
+    orderSending = null;
+  }
 }
 document.addEventListener("click", async (e) => {
   if (!e.target.closest("[data-reveal-vault]")) return;

@@ -14,7 +14,12 @@ import crypto from "node:crypto";
 
 export const REDIRECT_PORT = 53682;
 export const REDIRECT_URI = `http://127.0.0.1:${REDIRECT_PORT}/dropbox`;
-export const SCOPES = ["account_info.read", "files.metadata.read", "files.content.write"];
+// sharing.write: to share one order's folder with a producer, and remove the link after.
+export const SCOPES = ["account_info.read", "files.metadata.read", "files.content.write", "sharing.write"];
+// For tests, a stand-in for Dropbox's servers (SONDAGE_DROPBOX_URL); otherwise Dropbox.
+const STANDIN = process.env.SONDAGE_DROPBOX_URL || null;
+const API = STANDIN || "https://api.dropboxapi.com";
+const CONTENT = STANDIN || "https://content.dropboxapi.com";
 const SINGLE_LIMIT = 150 * 1024 * 1024; // Dropbox's limit for a one-request upload
 const PART = 8 * 1024 * 1024; // upload-session pieces (a multiple of 4 MiB)
 
@@ -41,7 +46,7 @@ export function startAuthorization(appKey) {
 }
 
 export async function exchangeCode({ appKey, code, verifier, fetchImpl = fetch }) {
-  const res = await fetchImpl("https://api.dropboxapi.com/oauth2/token", {
+  const res = await fetchImpl(`${API}/oauth2/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ code, grant_type: "authorization_code", client_id: appKey, code_verifier: verifier, redirect_uri: REDIRECT_URI }).toString(),
@@ -121,7 +126,7 @@ export class Dropbox {
 
   async #token() {
     if (this.access && Date.now() < this.accessUntil - 60_000) return this.access;
-    const res = await this.fetch("https://api.dropboxapi.com/oauth2/token", {
+    const res = await this.fetch(`${API}/oauth2/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: this.refreshToken, client_id: this.appKey }).toString(),
@@ -170,19 +175,53 @@ export class Dropbox {
 
   // Tells Dropbox to cancel this computer's sign-in, so it stops working everywhere.
   async revoke() {
-    await this.#call("https://api.dropboxapi.com/2/auth/token/revoke", { rpc: true });
+    await this.#call(`${API}/2/auth/token/revoke`, { rpc: true });
+  }
+
+  // A link to one folder that anyone with the link can open (view only).
+  async share(folder) {
+    try {
+      const r = await this.#call(`${API}/2/sharing/create_shared_link_with_settings`, { rpc: true, arg: { path: folder, settings: { requested_visibility: "public", audience: "public", access: "viewer" } } });
+      return r.url;
+    } catch (err) {
+      if (err.status === 409 && /shared_link_already_exists/.test(err.body || "")) {
+        const r = await this.#call(`${API}/2/sharing/list_shared_links`, { rpc: true, arg: { path: folder, direct_only: true } });
+        if (r.links?.[0]?.url) return r.links[0].url;
+      }
+      throw this.#scopeProblem(err);
+    }
+  }
+
+  // Removes a link; one that's already gone is fine.
+  async unshare(url) {
+    try {
+      await this.#call(`${API}/2/sharing/revoke_shared_link`, { rpc: true, arg: { url } });
+    } catch (err) {
+      if (err.status === 409 && /shared_link_not_found|shared_link_access_denied/.test(err.body || "")) return;
+      throw this.#scopeProblem(err);
+    }
+  }
+
+  // A sign-in from before sharing was asked for can't share: say so plainly.
+  #scopeProblem(err) {
+    if (err.status === 401 && /missing_scope/.test(err.body || "")) {
+      const e = new Error("Dropbox needs connecting again, to allow sharing with the producer. Please call Sondage.");
+      e.reconnect = true;
+      return e;
+    }
+    return err;
   }
 
   async space() {
-    return freeSpace(await this.#call("https://api.dropboxapi.com/2/users/get_space_usage", { rpc: true }));
+    return freeSpace(await this.#call(`${API}/2/users/get_space_usage`, { rpc: true }));
   }
 
   account() {
-    return this.#call("https://api.dropboxapi.com/2/users/get_current_account", { rpc: true });
+    return this.#call(`${API}/2/users/get_current_account`, { rpc: true });
   }
 
   metadata(path) {
-    return this.#call("https://api.dropboxapi.com/2/files/get_metadata", { rpc: true, arg: { path } });
+    return this.#call(`${API}/2/files/get_metadata`, { rpc: true, arg: { path } });
   }
 
   // Uploads a local file to `remote` (inside the app folder) and checks that what
@@ -194,7 +233,7 @@ export class Dropbox {
     let meta;
     try {
       if (size <= SINGLE_LIMIT) {
-        meta = await this.#call("https://content.dropboxapi.com/2/files/upload", { arg: commit, body: await fsp.readFile(local) });
+        meta = await this.#call(`${CONTENT}/2/files/upload`, { arg: commit, body: await fsp.readFile(local) });
         onProgress?.(size, size);
       } else {
         meta = await this.#session(local, size, commit, onProgress);
@@ -227,17 +266,17 @@ export class Dropbox {
         return buf;
       };
       const first = await read(0);
-      const { session_id } = await this.#call("https://content.dropboxapi.com/2/files/upload_session/start", { arg: { close: false }, body: first });
+      const { session_id } = await this.#call(`${CONTENT}/2/files/upload_session/start`, { arg: { close: false }, body: first });
       let offset = first.length;
       onProgress?.(offset, size);
       while (size - offset > PART) {
         const buf = await read(offset);
-        await this.#call("https://content.dropboxapi.com/2/files/upload_session/append_v2", { arg: { cursor: { session_id, offset }, close: false }, body: buf });
+        await this.#call(`${CONTENT}/2/files/upload_session/append_v2`, { arg: { cursor: { session_id, offset }, close: false }, body: buf });
         offset += buf.length;
         onProgress?.(offset, size);
       }
       const last = await read(offset);
-      const meta = await this.#call("https://content.dropboxapi.com/2/files/upload_session/finish", { arg: { cursor: { session_id, offset }, commit }, body: last });
+      const meta = await this.#call(`${CONTENT}/2/files/upload_session/finish`, { arg: { cursor: { session_id, offset }, commit }, body: last });
       onProgress?.(size, size);
       return meta;
     } finally {

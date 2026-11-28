@@ -1,4 +1,5 @@
 class Fellow < ApplicationRecord
+  has_many :producer_orders, dependent: :destroy
   STAGES = %w[intake ten_by_ten refining interview delivered].freeze
   STAGE_LABELS = {
     "intake" => "Intake", "ten_by_ten" => "10x10 session", "refining" => "Refining the profile",

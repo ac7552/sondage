@@ -56,7 +56,11 @@ ten minutes; 22 by default). As the Scholar, open Eleanor's Sitting in a browser
 and after a pause either of you presses **Record** for Side B. The files appear in `vault`
 on the desktop, or in `My Drive/vault` if Google Drive for desktop is installed and was
 chosen on first sign-in.
-`SONDAGE_FEATURES=all` switches every earlier feature back on.
+`SONDAGE_FEATURES=producer_orders` adds the premium tier: a producer makes a vinyl record,
+cassette or VHS tape of a Sitting from a press-ready copy the app shares from the Senior
+Fellow's Dropbox ([details](docs/how-it-works.md#records-cassettes-and-vhs-tapes-premium);
+the producer signs in as `producer@sondage.test`). `SONDAGE_FEATURES=all` switches every
+earlier feature back on.
 
 Tests: `npm test` in `desktop/`, `bin/rails test` in `web/`, and in `e2e/`
 `SONDAGE_FEATURES= SIDE_MINUTES=0.25 node server.mjs &` then `node e2e-sitting.mjs` (and

@@ -19,14 +19,14 @@ const users = {
 const fellow = { id: 1, age_recipient: null };
 // Features switched on, like the web app's SONDAGE_FEATURES. "all" (the default here)
 // keeps the older tests' journey; e2e-sitting.mjs runs with none, the first version.
-const FEATURE_NAMES = ["intake", "ten_by_ten", "stages", "timeline", "journal", "matching", "safety_copies", "heirs", "sealed_capsules", "recordings_vault", "device_check", "room_checklist", "record_video"];
+const FEATURE_NAMES = ["intake", "ten_by_ten", "stages", "timeline", "journal", "matching", "safety_copies", "heirs", "sealed_capsules", "recordings_vault", "device_check", "room_checklist", "record_video", "producer_orders"];
 const features = (process.env.SONDAGE_FEATURES ?? "all") === "all" ? FEATURE_NAMES : process.env.SONDAGE_FEATURES.split(",").filter(Boolean);
 // Sides of a Sitting, like a cassette: 22 minutes each, two sides (short for tests).
 const sideMinutes = +(process.env.SIDE_MINUTES || 22);
 const sides = +(process.env.SIDES || 2);
 const sittingMinutes = sideMinutes * sides;
 const sittingsReported = [];
-const meeting = { id: 1, title: "Life history interview with Eleanor Ruiz", media_type: process.env.MEDIA || "video", status: "scheduled", scheduled_at: new Date(Date.now() + 3600e3).toISOString() };
+const meeting = { id: 1, title: "Life history interview with Eleanor Ruiz", media_type: process.env.MEDIA || "video", status: process.env.MEETING_STATUS || "scheduled", scheduled_at: new Date(Date.now() + 3600e3).toISOString() };
 const tokens = new Map(); // token -> "fellow" | "heir"
 users.heir = { id: 9, name: "Ana Ruiz", email: "ana@example.com", role: "heir", password: "heir-demo-2026" };
 const claim = { id: 1, status: null, contactSha: null, release_after: null }; // after a Fellow's death
@@ -109,11 +109,74 @@ function file(res, p) {
   res.writeHead(200, { "Content-Type": types[path.extname(p)] || "application/octet-stream" });
   fs.createReadStream(p).pipe(res);
 }
+// A record or tape on order (ORDER=vinyl|cassette|vhs), like the web app's ProducerOrder.
+const order = process.env.ORDER ? { id: 1042, medium: process.env.ORDER, copies: 2, status: "ordered", share_url: null, files: [], received_at: null, link_removed_at: null } : null;
+const orderJson = () => (order && features.includes("producer_orders") ? [{
+  id: order.id, format: order.medium, copies: order.copies, sitting: 3, status: order.status, producer: { name: "Northside Pressing" },
+  remove_link: !!order.received_at && !order.link_removed_at, share_url: order.received_at && !order.link_removed_at ? order.share_url : null,
+}] : []);
+
+// ---------------------------------------------------------------- a stand-in for Dropbox (SONDAGE_DROPBOX_URL)
+// Just enough of Dropbox's API for the desktop app: sign-in refresh, space, uploads
+// (with Dropbox's content hash), metadata, and shared links. Files go to out/dropbox.
+const DBX = path.join(path.dirname(new URL(import.meta.url).pathname), "out", "dropbox");
+const dbx = { links: new Map(), sessions: new Map(), revoked: [] };
+function raw(req) {
+  return new Promise((r) => { const parts = []; req.on("data", (c) => parts.push(c)); req.on("end", () => r(Buffer.concat(parts))); });
+}
+function contentHash(buf) {
+  const blocks = [];
+  for (let i = 0; i < buf.length; i += 4 * 1024 * 1024) blocks.push(crypto.createHash("sha256").update(buf.subarray(i, i + 4 * 1024 * 1024)).digest());
+  return crypto.createHash("sha256").update(Buffer.concat(blocks)).digest("hex");
+}
+const dbxPath = (p) => path.join(DBX, p.replace(/^\/+/, ""));
+const meta = (p) => { const b = fs.readFileSync(dbxPath(p)); return { ".tag": "file", name: path.basename(p), path_display: p, size: b.length, content_hash: contentHash(b) }; };
+function store(p, buf, res) {
+  const f = dbxPath(p);
+  if (fs.existsSync(f)) return json(res, 409, { error_summary: "path/conflict/file/..", error: { ".tag": "path", reason: { ".tag": "conflict" } } });
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, buf);
+  return json(res, 200, meta(p));
+}
+async function dropboxStandin(req, res, p) {
+  const arg = JSON.parse(req.headers["dropbox-api-arg"] || "null");
+  if (p === "/oauth2/token") return json(res, 200, { access_token: "standin-access", expires_in: 14400, token_type: "bearer" });
+  if (p === "/2/users/get_space_usage") return json(res, 200, { used: 30e9, allocation: { ".tag": "individual", allocated: 2000e9 } });
+  if (p === "/2/users/get_current_account") return json(res, 200, { account_id: "dbid:standin", email: "eleanor@example.com", name: { display_name: "Eleanor Ruiz" } });
+  if (p === "/2/files/get_metadata") { const b = await body(req); return fs.existsSync(dbxPath(b.path)) ? json(res, 200, meta(b.path)) : json(res, 409, { error_summary: "path/not_found/" }); }
+  if (p === "/2/files/upload") return store(arg.path, await raw(req), res);
+  if (p === "/2/files/upload_session/start") { const id = crypto.randomUUID(); dbx.sessions.set(id, [await raw(req)]); return json(res, 200, { session_id: id }); }
+  if (p === "/2/files/upload_session/append_v2") { dbx.sessions.get(arg.cursor.session_id).push(await raw(req)); return json(res, 200, null); }
+  if (p === "/2/files/upload_session/finish") { const parts = dbx.sessions.get(arg.cursor.session_id); parts.push(await raw(req)); return store(arg.commit.path, Buffer.concat(parts), res); }
+  if (p === "/2/sharing/create_shared_link_with_settings") {
+    const b = await body(req);
+    if (!fs.existsSync(dbxPath(b.path))) return json(res, 409, { error_summary: "path/not_found/" });
+    if (dbx.links.has(b.path)) return json(res, 409, { error_summary: "shared_link_already_exists/" });
+    const url = `https://www.dropbox.com/scl/fo/${crypto.randomBytes(6).toString("hex")}/${path.basename(b.path)}?dl=0`;
+    dbx.links.set(b.path, { url, settings: b.settings });
+    log(`dropbox stand-in: shared ${b.path} (${b.settings?.access}, ${b.settings?.audience})`);
+    return json(res, 200, { ".tag": "folder", url, path_lower: b.path.toLowerCase() });
+  }
+  if (p === "/2/sharing/list_shared_links") { const b = await body(req); const l = dbx.links.get(b.path); return json(res, 200, { links: l ? [{ url: l.url }] : [] }); }
+  if (p === "/2/sharing/revoke_shared_link") {
+    const b = await body(req);
+    const entry = [...dbx.links].find(([, l]) => l.url === b.url);
+    if (!entry) return json(res, 409, { error_summary: "shared_link_not_found/" });
+    dbx.links.delete(entry[0]);
+    dbx.revoked.push(b.url);
+    log(`dropbox stand-in: link removed for ${entry[0]}`);
+    return json(res, 200, null);
+  }
+  if (p === "/2/auth/token/revoke") return json(res, 200, null);
+  return json(res, 404, { error_summary: `not in the stand-in: ${p}` });
+}
+
 const authed = (req) => tokens.has((req.headers.authorization || "").replace("Bearer ", ""));
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
+  if (p.startsWith("/dbx/")) return dropboxStandin(req, res, p.slice(4));
   if (p === "/api/v1/session" && req.method === "POST") {
     const b = await body(req);
     const u = [users.fellow, users.heir].find((x) => x.email === b.email && x.password === b.password);
@@ -133,6 +196,7 @@ const server = http.createServer(async (req, res) => {
         safety_contacts: safety.contacts.map(({ id, name, email, role, heir }) => ({ id, name, email, role, heir: !!heir })), pending_recovery_id: safety.recoveries.find((r) => r.status === "pending")?.id || null,
         historian: hist.matched?.name || null, journal_prompts_waiting: waitingPrompts().length, next_journal_prompt: waitingPrompts()[0] || null, journal_entries_count: jr.entries.length,
         last_journal_entry: jr.entries.length ? (({ written_on, body, voice }) => ({ written_on, body: (body || "").slice(0, 600), voice: !!voice }))(jr.entries[jr.entries.length - 1]) : null },
+      orders: orderJson(),
       interviews: [{ ...meeting, ...(features.includes("sealed_capsules") ? { part: 1, parts: 1 } : { part: 3, sitting: 3, parts: 3 }), historian: { name: users.historian.name, signing_public_key: users.historian.signing_public_key }, capsule: null, ...iceFor(3) }],
     });
   }
@@ -201,6 +265,20 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { ok: true, emailed: first });
   }
   if (p === "/test/sittings") return json(res, 200, { sittings: sittingsReported, meeting });
+  if (p === "/api/v1/orders/1042/files" && req.method === "POST" && order) {
+    const b = await body(req);
+    Object.assign(order, { share_url: b.share_url || null, folder: b.folder, files: b.files, status: "files_sent", link_removed_at: null });
+    log(`order ${order.id}: files shared (${b.files.length}): ${b.share_url}; email to the producer`);
+    return json(res, 200, { ok: true });
+  }
+  if (p === "/api/v1/orders/1042/link_removed" && req.method === "POST" && order) {
+    order.link_removed_at = new Date().toISOString();
+    order.share_url = null;
+    log(`order ${order.id}: the app says the link is down`);
+    return json(res, 200, { ok: true });
+  }
+  if (p === "/test/order") return json(res, 200, { order, dropbox: { links: [...dbx.links], revoked: dbx.revoked } });
+  if (p === "/test/order/received" && req.method === "POST") { order.status = "received"; order.received_at = new Date().toISOString(); log(`order ${order.id}: the producer has the files`); return json(res, 200, {}); }
   if (p === "/api/v1/interviews/1/capsule" && req.method === "POST") {
     const { receipt } = await body(req);
     const sigs = receipt.signatures;

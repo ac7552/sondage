@@ -1,5 +1,5 @@
 class User < ApplicationRecord
-  ROLES = %w[fellow admin historian heir].freeze # heir: family member receiving recordings after a Fellow's death
+  ROLES = %w[fellow admin historian heir producer].freeze # heir: family member receiving recordings after a Fellow's death; producer: makes records and tapes
 
   devise :database_authenticatable, :recoverable, :rememberable, :validatable, :lockable
   has_many :api_tokens, dependent: :destroy
@@ -9,6 +9,7 @@ class User < ApplicationRecord
   has_many :matched_fellows, class_name: "Fellow", foreign_key: :historian_id, dependent: :nullify
   has_many :match_interests, foreign_key: :historian_id, dependent: :destroy
   has_many :inheritance_claims, foreign_key: :heir_user_id, dependent: :nullify
+  has_many :producer_orders, foreign_key: :producer_id, dependent: :restrict_with_error
 
   validates :name, presence: true
   validates :role, inclusion: { in: ROLES }
@@ -24,7 +25,7 @@ class User < ApplicationRecord
     case role
     when "admin" then Fellow.all
     when "historian" then Fellow.where(id: hosted_meetings.select(:fellow_id)).or(Fellow.where(historian_id: id))
-    when "heir" then Fellow.none
+    when "heir", "producer" then Fellow.none # a producer sees only their orders
     else Fellow.where(user_id: id)
     end
   end

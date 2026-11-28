@@ -5,6 +5,8 @@ class DashboardController < ApplicationController
       @fellows = Fellow.includes(:user, :meetings).order(:created_at)
       @upcoming = Meeting.includes(:fellow, :host).where(status: %w[scheduled in_progress]).order(:scheduled_at)
       render :admin
+    when "producer"
+      return redirect_to(producer_orders_path)
     when "heir"
       @claims = current_user.inheritance_claims.includes(fellow: :user)
       render :heir

@@ -218,4 +218,7 @@ if eleanor.journal_entries.none?
 end
 
 AuditEvent.record!("seed.loaded", actor: admin, fellow: eleanor) unless eleanor.audit_events.exists?(action: "seed.loaded")
-puts "Seeded. Sign in as admin@sondage.test, historian@sondage.test, historian2@sondage.test, eleanor@sondage.test or walter@sondage.test with password #{PASSWORD}"
+# A producer, for records, cassettes and VHS tapes (SONDAGE_FEATURES=producer_orders).
+User.find_or_create_by!(email: "producer@sondage.test") { |u| u.name = "Northside Pressing"; u.role = "producer"; u.password = PASSWORD }
+
+puts "Seeded. Sign in as admin@sondage.test, historian@sondage.test, historian2@sondage.test, eleanor@sondage.test, walter@sondage.test or producer@sondage.test with password #{PASSWORD}"

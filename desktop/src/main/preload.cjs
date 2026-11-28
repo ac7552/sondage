@@ -59,6 +59,12 @@ contextBridge.exposeInMainWorld("sondage", {
     useComputer: () => call("folder:useComputer"),
     choose: () => call("folder:choose"),
   },
+  // A record, cassette or VHS tape: the copy for the producer, shared from Dropbox.
+  order: {
+    send: (order, seasonKey) => call("order:send", { order, seasonKey }),
+    unshare: (orderId, url) => call("order:unshare", { orderId, url }),
+    onProgress: (fn) => ipcRenderer.on("order:progress", (_e, msg) => fn(msg)),
+  },
   // Cloud copies and emails waiting to go out; retried until done.
   outbox: {
     flush: () => call("outbox:flush"),

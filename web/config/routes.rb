@@ -31,6 +31,12 @@ Rails.application.routes.draw do
       get :voice, on: :member
     end
     resources :journal_prompts, only: %i[create destroy]
+    resources :producer_orders, path: "orders", only: %i[new create]
+  end
+
+  # Records, cassettes and VHS tapes: Sondage takes the order, the producer works from here.
+  resources :producer_orders, path: "orders", only: %i[index show update] do
+    patch :share, on: :member
   end
 
   # Matching Fellows and historians
@@ -94,6 +100,8 @@ Rails.application.routes.draw do
       end
       post "interviews/:id/capsule" => "capsules#create", as: :interview_capsule
       post "interviews/:id/sitting" => "sittings#create", as: :interview_sitting
+      post "orders/:id/files" => "orders#files", as: :order_files
+      post "orders/:id/link_removed" => "orders#link_removed", as: :order_link_removed
       resources :recoveries, only: %i[create show] do
         post :complete, on: :member
       end

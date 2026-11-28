@@ -98,7 +98,7 @@ test("sign-in uses PKCE with no secret, the app's narrow scopes, and the local r
   assert.equal(u.searchParams.get("code_challenge"), crypto.createHash("sha256").update(verifier).digest("base64url"));
   assert.equal(u.searchParams.get("token_access_type"), "offline");
   assert.equal(u.searchParams.get("redirect_uri"), REDIRECT_URI);
-  assert.equal(u.searchParams.get("scope"), "account_info.read files.metadata.read files.content.write");
+  assert.equal(u.searchParams.get("scope"), "account_info.read files.metadata.read files.content.write sharing.write");
 });
 
 test("disconnecting cancels the sign-in at Dropbox", async () => {

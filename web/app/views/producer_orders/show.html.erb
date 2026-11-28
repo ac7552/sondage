@@ -1,0 +1,53 @@
+<% page_title "Order #{@order.id}" %>
+<div class="narrow">
+  <p class="eyebrow">Order <%= @order.id %> · <%= @order.created_at.strftime("%B %-d, %Y") %></p>
+  <h1><%= @order.medium_name %>, <%= @order.copies %> <%= @order.copies == 1 ? "copy" : "copies" %></h1>
+  <dl class="facts">
+    <dt>From</dt><dd>Sitting <%= format("%02d", @order.sitting || 1) %> with <%= @order.fellow.display_name %></dd>
+    <dt>Producer</dt><dd><%= @order.producer.name %></dd>
+    <dt>Status</dt><dd><span class="tag <%= 'good' if @order.status == 'shipped' %>"><%= @order.status_label %></span></dd>
+    <% if @order.notes.present? %><dt>Notes</dt><dd><%= simple_format(@order.notes) %></dd><% end %>
+  </dl>
+
+  <h2>The files</h2>
+  <% if @order.link_live? %>
+    <p><%= link_to "Open the files", @order.share_url, class: "button primary", target: "_blank", rel: "noopener noreferrer" %></p>
+    <p class="small muted">A view-only link to one folder in <%= @order.fellow.display_name.split.first %>'s Dropbox. It is taken down once you press "Files received and checked".</p>
+  <% elsif @order.status == "ordered" %>
+    <p class="muted">Waiting for <%= @order.fellow.display_name.split.first %> to send them. You'll get an email when they arrive.</p>
+  <% elsif @order.received_at %>
+    <p class="muted">Received <%= @order.received_at.strftime("%B %-d at %-l:%M %p") %>. The link <%= @order.link_removed_at ? "has been taken down" : "is being taken down" %>.</p>
+  <% else %>
+    <p class="muted">The files are ready on <%= @order.fellow.display_name.split.first %>'s computer<%= " (folder \"#{@order.folder}\")" if @order.folder.present? %>. Sondage will add the link here.</p>
+  <% end %>
+  <% if @order.files.any? %>
+    <table class="list files">
+      <tr><th>File</th><th>What it is</th><th>SHA-512 (start)</th></tr>
+      <% @order.files.each do |f| %>
+        <tr><td class="mono"><%= f["name"] %></td><td class="small"><%= f["what"] %></td><td class="mono small"><%= f["sha512"].to_s.first(16) %>…</td></tr>
+      <% end %>
+    </table>
+    <p class="small muted">Each side of the record or tape is one "press" file. Check each file's SHA-512 against this list (it is also in the order file in the folder).</p>
+  <% end %>
+
+  <% if @order.ship_to.present? %>
+    <h2>Post the copies to</h2>
+    <div class="addresses"><% @order.ship_to.split(/\r?\n\s*\r?\n/).each do |a| %><address><%= simple_format(a.strip) %></address><% end %></div>
+  <% end %>
+
+  <% nxt = { "files_sent" => ["received", "Files received and checked"], "received" => ["made", "It's made"], "made" => ["shipped", "Posted"] }[@order.status] %>
+  <div class="actions">
+    <% if nxt %><%= button_to nxt[1], producer_order_path(@order), method: :patch, params: { step: nxt[0] }, class: "button primary" %><% end %>
+    <% if @order.received_at && !@order.files_deleted_at %><%= button_to "I've deleted my copy of the files", producer_order_path(@order), method: :patch, params: { step: "files_deleted" }, class: "button quiet" %><% end %>
+  </div>
+  <% if @order.files_deleted_at %><p class="small muted">Your copy of the files was deleted <%= @order.files_deleted_at.strftime("%B %-d, %Y") %>.</p><% end %>
+
+  <% if current_user.admin? && !@order.link_live? && @order.received_at.nil? %>
+    <h2>Add the link by hand</h2>
+    <p class="small">If <%= @order.fellow.display_name.split.first %>'s app couldn't share it (no Dropbox connected), share the order's folder view-only and paste the link here. The producer is emailed.</p>
+    <%= form_with url: share_producer_order_path(@order), method: :patch, class: "stack" do |f| %>
+      <div class="field"><%= f.label :share_url, "Link" %><%= f.url_field :share_url, required: true, placeholder: "https://…" %></div>
+      <div class="actions"><%= f.submit "Save and email the producer", class: "button quiet" %></div>
+    <% end %>
+  <% end %>
+</div>

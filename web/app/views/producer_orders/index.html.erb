@@ -1,0 +1,13 @@
+<% page_title "Orders" %>
+<p class="eyebrow"><%= current_user.producer? ? current_user.name : "Records and tapes" %></p>
+<h1>Orders</h1>
+<% if current_user.producer? %><p class="lede">Records and tapes to make from Sondage Sittings. Each order has a link to the files while you need it.</p><% end %>
+<% @orders.each do |o| %>
+  <article class="card">
+    <p class="eyebrow">Order <%= o.id %> · <%= o.created_at.strftime("%B %-d, %Y") %></p>
+    <h3><%= link_to "#{o.medium_name} · #{o.copies} #{o.copies == 1 ? 'copy' : 'copies'}", producer_order_path(o) %></h3>
+    <p class="small"><%= o.fellow.display_name %>, Sitting <%= format("%02d", o.sitting || 1) %><% if current_user.admin? %> · <%= o.producer.name %><% end %>
+      · <span class="tag <%= 'good' if o.status == 'shipped' %> <%= 'accent' if o.status == 'files_sent' %>"><%= o.status_label %></span></p>
+  </article>
+<% end %>
+<% if @orders.empty? %><p class="muted">No orders yet.</p><% end %>

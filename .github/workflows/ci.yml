@@ -79,6 +79,13 @@ jobs:
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
           xvfb-run -a node e2e-sitting.mjs
           kill %1
+      - name: Premium - a vinyl record of that Sitting, shared from Dropbox and taken down
+        working-directory: e2e
+        run: |
+          SONDAGE_FEATURES=producer_orders ORDER=vinyl MEETING_STATUS=sealed DROPBOX_APP_KEY=test-app-key node server.mjs > server-order.log 2>&1 &
+          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
+          xvfb-run -a node e2e-order.mjs
+          kill %1
       - name: First version - Sittings kept in a Google Drive folder
         working-directory: e2e
         run: |

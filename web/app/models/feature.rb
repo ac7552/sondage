@@ -16,7 +16,8 @@ module Feature
     "recordings_vault" => "My recordings, listening and certificates in the app",
     "device_check" => "The headphone and microphone steps before a Sitting",
     "room_checklist" => "The Scholar's room checklist and test clip",
-    "record_video" => "Recording video (otherwise video is live only)"
+    "record_video" => "Recording video (otherwise video is live only)",
+    "producer_orders" => "Records, cassettes and VHS tapes made by a producer (premium)"
   }.freeze
 
   def self.enabled?(name) = enabled.include?(name.to_s)

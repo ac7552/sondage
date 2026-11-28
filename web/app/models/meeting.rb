@@ -4,6 +4,7 @@ class Meeting < ApplicationRecord
   belongs_to :fellow
   belongs_to :host, class_name: "User"
   has_one :capsule, dependent: :restrict_with_error
+  has_many :producer_orders, dependent: :restrict_with_error
 
   validates :title, presence: true
   validates :kind, inclusion: { in: KINDS.keys }
