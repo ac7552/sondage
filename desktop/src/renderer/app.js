@@ -8,7 +8,7 @@ import { ChunkSender, ChunkReceiver, wire, sendControl } from "../shared/transfe
 import { InterviewCall } from "../shared/call.js";
 import { sha256Hex } from "../shared/chain.js";
 import { mountTimeline } from "../shared/timeline.js";
-import { Cassette, grainUrl } from "./cassette.js";
+import { Cassette, deckTextures } from "./cassette.js";
 
 const S = window.sondage;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -685,12 +685,15 @@ function flipCassette(toSide) {
     deck.flipping = false;
   }, 560);
 }
-// The drawn cassette (cassette.js), made once; and fine grain on the recorder's plastic.
+// The drawn cassette (cassette.js), made once; and the recorder's plastic and metal.
 let cassetteView = null;
 function cassette() {
   if (!cassetteView) {
     cassetteView = new Cassette($("#cassette"));
-    try { $("#deck").style.setProperty("--grain", `url(${grainUrl()})`); } catch {}
+    try {
+      const t = deckTextures();
+      for (const [k, v] of Object.entries(t)) $("#deck").style.setProperty(`--${k}`, `url(${v})`);
+    } catch {}
   }
   return cassetteView;
 }

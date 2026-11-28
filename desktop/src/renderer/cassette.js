@@ -575,3 +575,83 @@ export class Cassette {
     this.raf = requestAnimationFrame(tick);
   }
 }
+
+// ---------------------------------------------------------------- the recorder's materials
+//
+// Small tiles drawn once and used as CSS backgrounds, so the recorder around the
+// cassette reads as moulded plastic and brushed aluminium rather than flat colour.
+export function deckTextures() {
+  const dpr = 2;
+  const make = (w, h, draw) => {
+    const c = document.createElement("canvas");
+    c.width = w * dpr;
+    c.height = h * dpr;
+    const g = c.getContext("2d");
+    g.scale(dpr, dpr);
+    draw(g, w, h);
+    return c.toDataURL("image/png");
+  };
+  const r = rand(23);
+
+  // Textured black plastic: a soft stipple (low-frequency bumps) with fine noise on top.
+  const plastic = make(120, 120, (g, w, h) => {
+    g.fillStyle = "#808080";
+    g.fillRect(0, 0, w, h);
+    g.imageSmoothingEnabled = true;
+    g.globalAlpha = 0.22;
+    g.drawImage(noiseCanvas(60, { seed: 31 }), 0, 0, w, h);
+    g.globalAlpha = 0.18;
+    g.drawImage(noiseCanvas(240, { seed: 37 }), 0, 0, w, h);
+  });
+
+  // Brushed aluminium: every line slightly different, with longer streaks.
+  const metal = make(360, 80, (g, w, h) => {
+    g.fillStyle = "#808080";
+    g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 0.5) {
+      const v = 128 + (r() - 0.5) * 34;
+      g.fillStyle = `rgb(${v},${v},${v})`;
+      g.fillRect(0, y, w, 0.5);
+    }
+    for (let i = 0; i < 260; i++) {
+      const v = r() > 0.5 ? 255 : 0;
+      g.fillStyle = `rgba(${v},${v},${v},${0.05 + r() * 0.12})`;
+      const len = 20 + r() * 160;
+      const x = r() * w;
+      const y = r() * h;
+      g.fillRect(x, y, len, 0.5);
+      if (x + len > w) g.fillRect(x - w, y, len, 0.5); // wraps, so the tile repeats cleanly
+    }
+  });
+
+  // One speaker slot moulded into the plastic, lit from above: the top wall in shadow,
+  // the bottom wall catching the light, a glint on the edge below.
+  const grille = make(19, 11, (g) => {
+    g.fillStyle = "#211f1d";
+    g.fillRect(0, 0, 19, 11);
+    g.fillStyle = "rgba(255,255,255,0.05)";
+    g.fillRect(0, 0, 19, 0.6);
+    const x = 2, y = 2.6, w = 14.5, h = 5;
+    g.beginPath();
+    g.roundRect(x, y, w, h, 2.4);
+    const depth = g.createLinearGradient(0, y, 0, y + h);
+    depth.addColorStop(0, "#000");
+    depth.addColorStop(0.65, "#060505");
+    depth.addColorStop(1, "#2c2926");
+    g.fillStyle = depth;
+    g.fill();
+    g.strokeStyle = "rgba(255,255,255,0.10)";
+    g.lineWidth = 0.5;
+    g.beginPath();
+    g.moveTo(x + 2, y + h + 0.5);
+    g.lineTo(x + w - 2, y + h + 0.5);
+    g.stroke();
+    g.strokeStyle = "rgba(0,0,0,0.55)";
+    g.beginPath();
+    g.moveTo(x + 2, y - 0.4);
+    g.lineTo(x + w - 2, y - 0.4);
+    g.stroke();
+  });
+
+  return { plastic, metal, grille };
+}
