@@ -27,7 +27,8 @@
   },
   "devDependencies": {
     "electron": "^45.2.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "three": "^0.186.1"
   },
   "sondageServerUrl": "",
   "author": {

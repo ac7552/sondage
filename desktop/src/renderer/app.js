@@ -9,6 +9,7 @@ import { InterviewCall } from "../shared/call.js";
 import { sha256Hex } from "../shared/chain.js";
 import { mountTimeline } from "../shared/timeline.js";
 import { Cassette, deckTextures } from "./cassette.js";
+import { Cassette3D } from "./cassette3d.js";
 
 const S = window.sondage;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -786,6 +787,12 @@ function renderDeck({ st, side, left, total }) {
 function flipCassette(toSide) {
   const c = $("#cassette");
   const deck = $("#deck");
+  // The 3D cassette turns itself over.
+  if (cassette() instanceof Cassette3D) {
+    $("#cassette-side").textContent = sideLetter(toSide);
+    cassette().set({ side: sideLetter(toSide), played: 0 });
+    return;
+  }
   deck.flipping = true;
   c.classList.add("flip");
   setTimeout(() => {
@@ -800,7 +807,17 @@ function flipCassette(toSide) {
 let cassetteView = null;
 function cassette() {
   if (!cassetteView) {
-    cassetteView = new Cassette($("#cassette"));
+    // The real-looking one where the computer can draw in 3D; the flat drawing otherwise.
+    try {
+      if (Cassette3D.supported()) {
+        cassetteView = new Cassette3D($("#cassette"));
+        $(".deck-door").classList.add("is-3d");
+      }
+    } catch (ex) {
+      console.warn("3D cassette unavailable, using the flat one", ex);
+      cassetteView = null;
+    }
+    cassetteView ||= new Cassette($("#cassette"));
     try {
       const t = deckTextures();
       for (const [k, v] of Object.entries(t)) $("#deck").style.setProperty(`--${k}`, `url(${v})`);

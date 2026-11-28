@@ -796,3 +796,13 @@ button.key:focus-visible { outline: 3px solid #1e3a8a; outline-offset: 3px; }
 .stack-buttons { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 @media (prefers-reduced-motion: reduce) { .cassette { transition: none; } }
 .deck .key:disabled { opacity: 1; cursor: default; }
+
+/* The 3D cassette fills the compartment: it draws its own shadows and the floor. */
+.deck-door.is-3d { padding: 0; }
+.deck-door.is-3d .cassette { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 5px; box-shadow: none; filter: none; transition: none; }
+.deck-door.is-3d::after { /* the 3D scene has its own light: a lighter smoke, a single soft reflection */
+  background:
+    linear-gradient(112deg, rgba(255,255,255,.11) 0, rgba(255,255,255,.035) 17%, rgba(255,255,255,0) 30%),
+    linear-gradient(112deg, transparent 60%, rgba(255,255,255,.035) 64%, transparent 70%),
+    rgba(40,26,12,.12);
+}

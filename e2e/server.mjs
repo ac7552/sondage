@@ -384,6 +384,9 @@ const server = http.createServer(async (req, res) => {
     let html = fs.readFileSync(new URL("./room.html", import.meta.url), "utf8").replace('data-media-type="audio"', `data-media-type="${meeting.media_type}"`)
       .replace('data-ice-servers="[]"', `data-ice-servers="${JSON.stringify(ice.ice_servers).replace(/"/g, "&quot;")}" data-relay-only="${ice.relay_only}" data-features="${features.join(",")}" data-minutes="${sittingMinutes}" data-side-minutes="${sideMinutes}" data-sides="${sides}"`);
     if (meeting.media_type === "video") html = html.replace('class="stage audio-only"', 'class="stage "');
+    // As the Rails view does (meetings/room.html.erb): the first version's own words.
+    if (!features.includes("sealed_capsules")) html = html.replace(/<p class="small muted">You start and end the recording\.[^<]*<\/p>/,
+      `<p class="small muted">Like a cassette: recording starts when Eleanor connects. Each side runs up to ${sideMinutes >= 1 ? Math.round(sideMinutes) + " minutes" : Math.round(sideMinutes * 60) + " seconds"} and stops by itself; after a short pause, either of you starts the next side. Either of you can stop. The recording is kept on Eleanor's computer.</p>`);
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return res.end(html);
   }

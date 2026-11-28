@@ -374,6 +374,8 @@ async function startRecording(segment, msg = {}) {
   $("timer").classList.remove("paused");
   $("rec-state").className = "rec-state on";
   $("rec-state").textContent = firstVersion && SIDES > 1 ? `Recording · ${sideName(state.side)}` : "Recording";
+  // Until the first piece arrives (after ten seconds), say what's happening.
+  if (![...state.tracks.values()].some((t) => t.chunks.length)) $("sent").textContent = `Recording. Every ten seconds a piece goes safely to ${cfg.fellowName.split(" ")[0]}'s computer.`;
   window.onbeforeunload = () => "The interview is still recording.";
 }
 

@@ -24,12 +24,14 @@ fs.mkdirSync(OUT, { recursive: true });
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, `sitting-${name}.png`) });
 const step = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
 const fail = (m) => { throw new Error(m); };
+// Stand-in cameras from make-camera.mjs, if made; otherwise the browser's test pattern.
+const camera = (who) => { const f = path.join(OUT, `camera-${who}.y4m`); return fs.existsSync(f) ? { SONDAGE_FAKE_VIDEO: f } : {}; };
 
 // ---------------------------------------------------------------- the Senior Fellow signs in
 const app = await electron.launch({
   executablePath: path.join(DESK, "node_modules/electron/dist/electron"),
   args: [DESK, "--no-sandbox"],
-  env: { ...process.env, SONDAGE_USER_DATA: userData, SONDAGE_FAKE_MEDIA: "1", SONDAGE_SERVER_URL: "http://localhost:3999", SONDAGE_ARCHIVE_DIR: archive, SONDAGE_TSA_URL: "" },
+  env: { ...process.env, ...camera("fellow"), SONDAGE_USER_DATA: userData, SONDAGE_FAKE_MEDIA: "1", SONDAGE_SERVER_URL: "http://localhost:3999", SONDAGE_ARCHIVE_DIR: archive, SONDAGE_TSA_URL: "" },
 });
 const win = await app.firstWindow();
 win.on("pageerror", (e) => console.log("FELLOW PAGEERROR", e.message));
@@ -58,7 +60,8 @@ if (!(await win.textContent("#home-card [data-join]")).includes("Connect")) fail
 await shot(win, "2-home");
 
 // ---------------------------------------------------------------- the Scholar opens the room
-const chrome = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
+const scholarCam = camera("scholar").SONDAGE_FAKE_VIDEO;
+const chrome = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", ...(scholarCam ? [`--use-file-for-fake-video-capture=${scholarCam}`] : [])] });
 const hctx = await chrome.newContext({ viewport: { width: 1360, height: 860 }, permissions: ["microphone", "camera"] });
 const hist = await hctx.newPage();
 hist.on("pageerror", (e) => console.log("SCHOLAR PAGEERROR", e.message));

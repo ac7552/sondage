@@ -31,6 +31,12 @@ if (process.env.SONDAGE_USER_DATA) app.setPath("userData", process.env.SONDAGE_U
 if (process.env.SONDAGE_FAKE_MEDIA) {
   app.commandLine.appendSwitch("use-fake-device-for-media-stream");
   app.commandLine.appendSwitch("use-fake-ui-for-media-stream");
+  // A stand-in camera image (e2e/make-camera.mjs) instead of the green test pattern.
+  if (process.env.SONDAGE_FAKE_VIDEO) app.commandLine.appendSwitch("use-file-for-fake-video-capture", process.env.SONDAGE_FAKE_VIDEO);
+  // Test machines have no graphics card: draw 3D in software so the cassette shows as it will.
+  app.commandLine.appendSwitch("use-angle", "swiftshader");
+  app.commandLine.appendSwitch("enable-unsafe-swiftshader");
+  app.commandLine.appendSwitch("ignore-gpu-blocklist");
 }
 const sessions = new Map(); // interview id -> RecordingSession
 
