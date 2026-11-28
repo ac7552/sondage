@@ -10,6 +10,7 @@ import { sha256Hex } from "../shared/chain.js";
 import { mountTimeline } from "../shared/timeline.js";
 import { Cassette, deckTextures } from "./cassette.js";
 import { Cassette3D } from "./cassette3d.js";
+import { SaveScene } from "./save-scene.js";
 
 const S = window.sondage;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -557,6 +558,7 @@ async function sendOrder(id) {
   if (!o || orderSending) return;
   const who = o.producer?.name || "the producer";
   orderSending = o;
+  stopSaveScene();
   show("seal");
   $("#seal-title").textContent = `Sending to ${who}…`;
   $("#seal-lede").textContent = "This can take a while. You can leave this window open and do other things.";
@@ -1225,6 +1227,7 @@ $("#seal-retry").addEventListener("click", () => {
 });
 $("#seal-resend").addEventListener("click", () => state.room?.resendManifest?.());
 $("#seal-gohome").addEventListener("click", () => {
+  stopSaveScene();
   teardownRoom();
   loadHome();
 });
@@ -1236,8 +1239,16 @@ $("#end-rec").addEventListener("click", () => {
   endAndSeal();
 });
 
+let saveScene = null;
+function stopSaveScene() {
+  saveScene?.destroy();
+  saveScene = null;
+  $("#save-scene").hidden = true;
+}
+
 async function endAndSeal() {
   if (firstVersion()) return endAndDeliver();
+  stopSaveScene();
   const room = state.room;
   if (!room || room.sealing) return;
   room.sealing = true;
@@ -1366,12 +1377,37 @@ async function endAndDeliver() {
   $("#seal-bar").style.width = "0%";
   for (const id of ["seal-nudge", "seal-error", "seal-home", "seal-stuck"]) $(`#${id}`).hidden = true;
   $("#seal-result").innerHTML = "";
+  // The cassette comes out of the recorder, goes into its case, the case's card is
+  // written, and it goes on the stack: each when its step has really happened.
+  stopSaveScene();
+  const sittingNo = room.iv.sitting || room.iv.part || 1;
+  const fellowFirst = first(state.me.user.name);
+  const shortDate = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  try {
+    if (SaveScene.supported()) {
+      $("#save-scene").hidden = false;
+      const earlier = (state.me.interviews || [])
+        .filter((iv) => iv.status === "sealed" && (iv.sitting || iv.part) !== sittingNo)
+        .map((iv) => `Sitting ${pad2(iv.sitting || iv.part)} · ${fellowFirst}`).slice(-4);
+      saveScene = new SaveScene($("#save-scene"), {
+        label: `Sitting ${pad2(sittingNo)} · ${fellowFirst}`,
+        side: sideLetter(Math.max(1, room.side || 1)),
+        card: [`Sitting ${pad2(sittingNo)}`, `${state.me.user.name} with ${room.iv.historian.name}`, new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
+        spine: `Sitting ${pad2(sittingNo)} · ${fellowFirst} · ${shortDate}`,
+        earlier,
+      });
+    }
+  } catch (ex) {
+    console.warn("No saving picture on this computer", ex);
+    stopSaveScene();
+  }
   try {
     step("stop", "active");
     const endedAt = new Date().toISOString();
     room.endedAt ||= endedAt;
     if (room.recording) await stopOwnRecorders();
     step("stop", "done", "");
+    saveScene?.go("stop");
 
     step("collect", "active");
     const waitingFor = () => [...room.historianTracks.values()].filter((t) => !t.ended).length;
@@ -1401,6 +1437,8 @@ async function endAndDeliver() {
     const sidesWord = result.sides.length > 1 ? `Sides ${result.sides.map((x) => sideLetter(x.side)).join(" and ")}` : `Side ${sideLetter(result.sides[0].side)}`;
     step("save", "done", result.sync ? `In your ${result.sync.label} folder, on this computer.` : "In the vault folder on your desktop.",
       result.files.join(" · ") + " · " + result.sides.map((x) => `${sideLetter(x.side)} SHA-512 ${x.sha512.slice(0, 16)}…`).join(" · "));
+    // Saved here, with its Sitting record: into the case, and the card written.
+    saveScene?.go("label");
     // The Scholar's page can now discard its copy.
     sendControl(room.channel, { t: "sealed", capsuleId: result.sides.map((x) => x.master).join(", "), manifestSha256: result.sides[0].sha512, delivered: true });
 
@@ -1424,6 +1462,9 @@ async function endAndDeliver() {
       : full ? "Your Dropbox is full. Your Sitting is safe on this computer, and will copy once there's more room."
       : storage.connected ? "Not finished yet. It will finish on its own when the internet is on."
       : "Not connected. Ask Sondage to help connect your Dropbox.");
+    // The cloud copy is there (or none is set up, so this computer's copy is the
+    // keeping copy): onto the stack.
+    if (cloudOk || (!storage.available && !storage.connected && !result.sync)) saveScene?.go("shelf");
     const mail = results.find((r) => r.kind === "email");
     step("email", mail?.ok ? "done" : "waiting", mail?.ok ? "Sent." : "It will be sent when the internet is on.");
 

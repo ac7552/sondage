@@ -29,9 +29,10 @@ const LABEL = { w: W - 11.2, h: 41.4, y: H / 2 - (4.2 + 41.4 / 2) };
 const PLATE = 1.2; // each half's face
 const PX = 14; // texture pixels per mm
 
-const rand = (seed) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+export const CASSETTE = { W: 100.4, H: 63.8, T: 12 };
+export const rand = (seed) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
-function roundedRect(shape, x, y, w, h, r) {
+export function roundedRect(shape, x, y, w, h, r) {
   shape.moveTo(x + r, y);
   shape.lineTo(x + w - r, y);
   shape.quadraticCurveTo(x + w, y, x + w, y + r);
@@ -43,10 +44,10 @@ function roundedRect(shape, x, y, w, h, r) {
   shape.quadraticCurveTo(x, y, x + r, y);
   return shape;
 }
-const rr = (x, y, w, h, r) => roundedRect(new THREE.Shape(), x, y, w, h, r);
-const rrPath = (x, y, w, h, r) => roundedRect(new THREE.Path(), x, y, w, h, r);
+export const rr = (x, y, w, h, r) => roundedRect(new THREE.Shape(), x, y, w, h, r);
+export const rrPath = (x, y, w, h, r) => roundedRect(new THREE.Path(), x, y, w, h, r);
 
-function canvasTexture(wmm, hmm, draw, { srgb = true } = {}) {
+export function canvasTexture(wmm, hmm, draw, { srgb = true } = {}) {
   const c = document.createElement("canvas");
   c.width = Math.round(wmm * PX);
   c.height = Math.round(hmm * PX);
@@ -59,7 +60,7 @@ function canvasTexture(wmm, hmm, draw, { srgb = true } = {}) {
   return t;
 }
 
-function noise(g, w, h, { alpha = 0.06, size = 0.08, seed = 3, dark = true } = {}) {
+export function noise(g, w, h, { alpha = 0.06, size = 0.08, seed = 3, dark = true } = {}) {
   const r = rand(seed);
   const n = Math.floor((w * h) / (size * size) / 9);
   for (let i = 0; i < n; i++) {
@@ -231,7 +232,7 @@ function windowMarks() {
 }
 
 // Fine moulding texture for the plastic: a bump map.
-function moulding() {
+export function moulding() {
   return canvasTexture(20, 20, (g) => {
     g.fillStyle = "#808080";
     g.fillRect(0, 0, 20, 20);
@@ -250,7 +251,10 @@ export class Cassette3D {
     }
   }
 
-  constructor(canvas, { label = "", side = "A" } = {}) {
+  // setting: "deck" (in the recorder's compartment, the default) or "desk" (on its own,
+  // for a scene that places it: see save-scene.js).
+  constructor(canvas, { label = "", side = "A", setting = "deck" } = {}) {
+    this.setting = setting;
     this.canvas = canvas;
     this.label = label;
     this.side = side;
@@ -281,7 +285,7 @@ export class Cassette3D {
     this.camera.lookAt(0, 0.5, 0);
 
     // light: a soft key from the upper left, a dim fill
-    const key = new THREE.DirectionalLight(0xfff1de, 3.1);
+    const key = (this.key = new THREE.DirectionalLight(0xfff1de, 3.1));
     key.position.set(-90, 120, 160);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -292,16 +296,21 @@ export class Cassette3D {
     scene.add(new THREE.HemisphereLight(0xfff4e6, 0x2a2018, 0.22));
 
     // the compartment the cassette lies in
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(400, 300), new THREE.MeshStandardMaterial({ color: 0x0d0c0b, roughness: 0.9 }));
-    wall.position.z = -T / 2 - 3;
-    wall.receiveShadow = true;
-    scene.add(wall);
+    if (setting === "deck") {
+      const wall = new THREE.Mesh(new THREE.PlaneGeometry(400, 300), new THREE.MeshStandardMaterial({ color: 0x0d0c0b, roughness: 0.9 }));
+      wall.position.z = -T / 2 - 3;
+      wall.receiveShadow = true;
+      scene.add(wall);
+    }
 
     this.bump = moulding();
     this.bump.wrapS = this.bump.wrapT = THREE.RepeatWrapping;
     this.bump.repeat.set(0.12, 0.12);
     this.group = new THREE.Group();
-    scene.add(this.group);
+    // The holder is what a scene moves around; the group inside it is turned over for Side B.
+    this.holder = new THREE.Group();
+    this.holder.add(this.group);
+    scene.add(this.holder);
     this.build();
     this.resize();
     this.ro = new ResizeObserver(() => this.resize());

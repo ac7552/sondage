@@ -806,3 +806,6 @@ button.key:focus-visible { outline: 3px solid #1e3a8a; outline-offset: 3px; }
     linear-gradient(112deg, transparent 60%, rgba(255,255,255,.035) 64%, transparent 70%),
     rgba(40,26,12,.12);
 }
+
+/* Saving a Sitting: the cassette into its case and onto the stack */
+.save-scene { display: block; width: 100%; max-width: 860px; height: 300px; margin: 4px 0 6px; }
