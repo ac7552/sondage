@@ -214,21 +214,9 @@
           <div class="deck" id="deck" data-state="idle" hidden>
             <div class="deck-grille" aria-hidden="true"></div>
             <div class="deck-door" aria-hidden="true">
-              <div class="cassette" id="cassette">
-                <span class="screw tl"></span><span class="screw tr"></span><span class="screw bl"></span><span class="screw br"></span>
-                <div class="tape-label">
-                  <div class="label-top"><span class="label-make">SONDAGE</span><span class="label-len">C·46</span></div>
-                  <div class="label-side" id="cassette-side">A</div>
-                  <div class="label-hand" id="cassette-hand">Sitting 01</div>
-                  <div class="label-window">
-                    <div class="reel left"><span class="pack" id="pack-l"></span><span class="hub"></span></div>
-                    <span class="tape-run"></span>
-                    <div class="reel right"><span class="pack" id="pack-r"></span><span class="hub"></span></div>
-                  </div>
-                  <div class="label-band"><span>HIGH BIAS</span><span>CHROME</span><span>TYPE II</span></div>
-                </div>
-                <div class="shell-foot"><i></i><i></i><i></i><i></i><i></i></div>
-              </div>
+              <canvas class="cassette" id="cassette" role="img" aria-label="A cassette, Side A"></canvas>
+              <span class="visually-hidden" id="cassette-side">A</span>
+              <span class="visually-hidden" id="cassette-hand"></span>
             </div>
             <div class="deck-plate">
               <span class="deck-mic" aria-hidden="true"></span>

@@ -8,6 +8,7 @@ import { ChunkSender, ChunkReceiver, wire, sendControl } from "../shared/transfe
 import { InterviewCall } from "../shared/call.js";
 import { sha256Hex } from "../shared/chain.js";
 import { mountTimeline } from "../shared/timeline.js";
+import { Cassette, grainUrl } from "./cassette.js";
 
 const S = window.sondage;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -650,7 +651,6 @@ const mmss = (s) => {
 function renderDeck({ st, side, left, total }) {
   const deck = $("#deck");
   deck.dataset.state = st;
-  $("#cassette-side").textContent = sideLetter(side);
   $("#deck-counter-tag").textContent = sidesCount() > 1 ? `SIDE ${sideLetter(side)} · TIME LEFT` : "TIME LEFT";
   const text = mmss(left);
   if ($("#deck-counter").dataset.text !== text) {
@@ -659,9 +659,11 @@ function renderDeck({ st, side, left, total }) {
   }
   // The wound tape moves from the left reel to the right as the side plays.
   const played = total ? Math.min(1, Math.max(0, 1 - left / total)) : 0;
-  const d = (f) => `${Math.round(28 + 20 * Math.sqrt(f))}px`;
-  $("#pack-l").style.setProperty("--d", d(1 - played));
-  $("#pack-r").style.setProperty("--d", d(played));
+  if (!deck.flipping) {
+    $("#cassette-side").textContent = sideLetter(side);
+    $("#cassette").setAttribute("aria-label", `A cassette, Side ${sideLetter(side)}`);
+    cassette().set({ side: sideLetter(side), played, running: st === "recording" });
+  }
   deck.classList.toggle("ending", st === "recording" && left <= 60);
   $(".deck .key.rec").classList.toggle("down", st === "recording");
   $(".deck .key.play").classList.toggle("down", st === "recording");
@@ -672,11 +674,25 @@ function renderDeck({ st, side, left, total }) {
 // Turning the tape over: a quarter turn, the label changes sides, back again.
 function flipCassette(toSide) {
   const c = $("#cassette");
+  const deck = $("#deck");
+  deck.flipping = true;
   c.classList.add("flip");
   setTimeout(() => {
+    // Turned over: a fresh side, all its tape on the left reel again.
     $("#cassette-side").textContent = sideLetter(toSide);
+    cassette().set({ side: sideLetter(toSide), played: 0 });
     c.classList.remove("flip");
+    deck.flipping = false;
   }, 560);
+}
+// The drawn cassette (cassette.js), made once; and fine grain on the recorder's plastic.
+let cassetteView = null;
+function cassette() {
+  if (!cassetteView) {
+    cassetteView = new Cassette($("#cassette"));
+    try { $("#deck").style.setProperty("--grain", `url(${grainUrl()})`); } catch {}
+  }
+  return cassetteView;
 }
 
 // The other person's camera, as it arrives over the call, is recorded on this
@@ -769,6 +785,8 @@ async function joinRoom(iv) {
   if (firstVersion()) {
     $("#cassette-hand").textContent = `Sitting ${pad2(iv.sitting || iv.part)} · ${first(state.me.user.name)}`;
     $("#cassette").classList.remove("flip");
+    $("#deck").flipping = false;
+    cassette().set({ label: $("#cassette-hand").textContent, side: "A", played: 0, running: false });
     renderDeck({ st: "idle", side: 1, left: sideSeconds(), total: sideSeconds() });
   }
   $("#remote-name").textContent = iv.historian.name;
