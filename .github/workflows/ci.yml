@@ -78,7 +78,7 @@ jobs:
           node make-camera.mjs
           SONDAGE_FEATURES= SIDE_MINUTES=0.25 DROPBOX_APP_KEY=test-app-key node server.mjs > server-sitting.log 2>&1 &
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
-          xvfb-run -a node e2e-sitting.mjs
+          CLOUD=1 xvfb-run -a node e2e-sitting.mjs
           kill %1
       - name: Premium - a vinyl record of that Sitting, shared from Dropbox and taken down
         working-directory: e2e

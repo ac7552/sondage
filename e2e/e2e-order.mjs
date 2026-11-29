@@ -25,7 +25,7 @@ const server = (p, opts) => fetch(`http://localhost:3999${p}`, opts).then((r) =>
 
 if (!fs.existsSync(sittingDir)) fail("Run e2e-sitting.mjs first: it files the Sitting this test orders a record of.");
 fs.rmSync(userData, { recursive: true, force: true });
-fs.rmSync(path.join(sittingDir, "for-producer-order-1042"), { recursive: true, force: true });
+fs.rmSync(path.join(archive, "for-producers"), { recursive: true, force: true });
 fs.rmSync(path.join(OUT, "dropbox"), { recursive: true, force: true });
 // This computer is already connected to the Senior Fellow's Dropbox (the stand-in).
 fs.mkdirSync(userData, { recursive: true });
@@ -65,7 +65,7 @@ if (order.status !== "files_sent" || !/^https:\/\/www\.dropbox\.com\/scl\/fo\//.
 if (dropbox.links.length !== 1) fail("exactly one folder should be shared");
 const [sharedPath, link] = dropbox.links[0];
 step(`shared in Dropbox: ${sharedPath} (${link.settings.access}, ${link.settings.audience})`);
-if (!sharedPath.endsWith("/sitting-03/for-producer-order-1042") || link.settings.access !== "viewer") fail("only the order's folder should be shared, view only");
+if (sharedPath !== "/vault/for-producers/for-producer-order-1042" || link.settings.access !== "viewer") fail("only the order's folder should be shared, view only");
 const remoteDir = path.join(OUT, "dropbox", sharedPath);
 const shared = fs.readdirSync(remoteDir).sort();
 step("in the shared folder: " + shared.join(", "));

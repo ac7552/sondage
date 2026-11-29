@@ -124,13 +124,14 @@ export async function readSittingRecord(sittingDir) {
 
 // Builds the order's folder. order: { id, format, producer, copies }.
 // Returns { dir, folderName, files: [{ local, name, sha512, bytes, what }] }.
-export async function buildOrderPackage({ sittingDir, order, onProgress }) {
+// outRoot: where the order's folder goes (beside the archive: versions never change).
+export async function buildOrderPackage({ sittingDir, outRoot = sittingDir, order, onProgress }) {
   const format = FORMATS[order.format];
   if (!format) throw new Error(`Not a format Sondage makes: ${order.format}`);
   if (!/^\d+$/.test(String(order.id))) throw new Error("Not an order number.");
   const { name: recordName, record } = await readSittingRecord(sittingDir);
   const folderName = `for-producer-order-${order.id}`;
-  const dir = path.join(sittingDir, folderName);
+  const dir = path.join(outRoot, folderName);
   await fsp.mkdir(dir, { recursive: true });
   const files = [];
   const sides = record.sides || [];

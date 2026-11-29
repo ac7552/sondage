@@ -486,6 +486,8 @@ async function renderFirstVersionHome(next, done) {
   if (space && space.sittings < 1) note = `<p class="problem">Your Dropbox is full. Your Sittings are still saved on this computer. Please ask your family or Sondage to add space to your Dropbox.</p>`;
   else if (space && space.sittings < 2) note = `<p class="small">Your Dropbox has room for about one more Sitting. Please ask your family or Sondage to add space soon.</p>`;
   else if (pending) note = `<p class="small">Still copying to your Dropbox. It will finish on its own when the internet is on.</p>`;
+  const check = await S.archive.lastCheck().catch(() => null);
+  if (check && !check.ok) note = `<p class="problem">A file in your archive has changed since it was saved. Please call Sondage; they can help you put it right from your other copy.</p>` + note;
   $("#home-card").innerHTML = card + note + orderCards();
   removeFinishedLinks();
 }
@@ -1431,12 +1433,12 @@ async function endAndDeliver() {
     step("save", "active");
     const f = state.me.fellow || {};
     const sitting = room.iv.sitting || room.iv.part || 1;
-    const result = await S.rec.deliver({ sessionId: room.sessionId, seasonKey: f.season?.key, sitting, startedAt: room.startedAt, endedAt: room.endedAt, interviewId: room.iv.id, sides: room.sideTimes, sideMinutes: state.me?.sitting?.side_minutes });
+    const result = await S.rec.deliver({ sessionId: room.sessionId, seasonKey: f.season?.key, sitting, startedAt: room.startedAt, endedAt: room.endedAt, interviewId: room.iv.id, sides: room.sideTimes, sideMinutes: state.me?.sitting?.side_minutes, people: { fellow: state.me.user.name, scholar: room.iv.historian.name } });
     const secs = Math.round(result.durationSeconds);
     const length = secs < 60 ? `${secs} seconds` : `${Math.round(secs / 60)} minute${Math.round(secs / 60) === 1 ? "" : "s"}`;
     const sidesWord = result.sides.length > 1 ? `Sides ${result.sides.map((x) => sideLetter(x.side)).join(" and ")}` : `Side ${sideLetter(result.sides[0].side)}`;
     step("save", "done", result.sync ? `In your ${result.sync.label} folder, on this computer.` : "In the vault folder on your desktop.",
-      result.files.join(" · ") + " · " + result.sides.map((x) => `${sideLetter(x.side)} SHA-512 ${x.sha512.slice(0, 16)}…`).join(" · "));
+      `Archive version ${result.version} · ` + result.files.join(" · ") + " · " + result.sides.map((x) => `${sideLetter(x.side)} SHA-512 ${x.sha512.slice(0, 16)}…`).join(" · "));
     // Saved here, with its Sitting record: into the case, and the card written.
     saveScene?.go("label");
     // The Scholar's page can now discard its copy.
@@ -1543,7 +1545,12 @@ async function renderStorage(list) {
   const dropboxRow = st.available || st.connected
     ? `<li class="${st.connected ? (low ? "warn" : "done") : ""}"><span class="mark">${st.connected ? (low ? "!" : "✓") : "…"}</span><span>Your Dropbox<span class="sub">${st.connected ? esc([st.email || "Connected", roomWords(space)].filter(Boolean).join(" · ")) : "Not connected yet"}</span></span></li>`
     : "";
-  $(list).innerHTML = here + dropboxRow;
+  const check = await S.archive.lastCheck().catch(() => null);
+  const when = check ? new Date(check.at).toLocaleDateString(undefined, { day: "numeric", month: "long" }) : "";
+  const checkRow = !check || !check.objects ? ""
+    : check.ok ? `<li class="done"><span class="mark">✓</span><span>Checked ${esc(when)}<span class="sub">All ${check.files} files are exactly as they were saved.</span></span></li>`
+    : `<li class="warn"><span class="mark">!</span><span>Checked ${esc(when)}: something has changed<span class="sub">${esc(check.problems[0] || "")} Please call Sondage.</span></span></li>`;
+  $(list).innerHTML = here + dropboxRow + checkRow;
   return { ...st, space, folder };
 }
 async function connectDropbox(button, errorEl) {

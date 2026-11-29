@@ -25,6 +25,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { wavHeader } from "./wav.js";
+import { readInventory, addVersion, headState, verifyObject, locate } from "./ocfl.js";
 
 // ---------------------------------------------------------------- names
 
@@ -58,8 +59,13 @@ export function sittingNames({ seasonKey, sitting, date }) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : localDate(date);
   const base = `${seasonKey}_sitting-${nn}`;
   return {
-    folder: ["sondage-archive", seasonKey, "v1", "content", "03-sittings", `sitting-${nn}`],
+    // The Season's archive is an OCFL object; each Sitting is filed as a new version
+    // under this logical folder (on disk: sondage-archive/{season}/v{n}/content/...).
+    storage: "sondage-archive",
+    object: seasonKey,
+    logical: `03-sittings/sitting-${nn}`,
     record: `${base}_sitting-record_${day}.json`,
+    premis: `${base}_premis_${day}.xml`,
     master: (side) => `${base}_master-side-${sideLetter(side)}_${day}.wav`,
     // who: "senior-fellow" or "scholar". A side recorded in two goes (a dropped call,
     // a restart) has two video files: -side-a, then -side-a-2.
@@ -300,27 +306,50 @@ export function sittingRecord({ seasonKey, sitting, startedAt, endedAt, sides, s
 
 // ---------------------------------------------------------------- filing
 
-// Files every file and the record under root/<folder>, never overwriting a
-// different file. files: [{ src, name, sha512 }]. Checks what's on disk matches.
-export async function fileSitting({ root, names, files, record }) {
-  const dir = path.join(root, ...names.folder);
-  await fsp.mkdir(dir, { recursive: true });
-  const placed = {};
-  for (const f of files) {
-    const dest = path.join(dir, f.name);
-    if (fs.existsSync(dest)) {
-      if ((await sha512File(dest)) !== f.sha512) {
-        throw new Error(`${f.name} already exists with different contents. Nothing was overwritten. Please call Sondage.`);
-      }
-    } else {
-      await fsp.copyFile(f.src, `${dest}.partial`);
-      await fsp.rename(`${dest}.partial`, dest);
-    }
-    if ((await sha512File(dest)) !== f.sha512) throw new Error(`${f.name} didn't copy correctly.`);
-    placed[f.name] = dest;
+// Files a Sitting in the Senior Fellow's archive as a new OCFL version: its files, its
+// Sitting record and its preservation record (premisFor(placed) builds the XML once the
+// archive version is known), and, in the archive's first version, the guide to reading
+// it. Never overwrites anything already kept. files: [{ src, name, sha512, ... }].
+// Returns { dir, version, files: { name: path }, record, premis }.
+export async function fileSitting({ root, names, files, record, premisFor, about, stageDir }) {
+  const storage = path.join(root, names.storage);
+  const recordText = JSON.stringify(record, null, 2) + "\n";
+  const recordTmp = path.join(stageDir, names.record);
+  await fsp.writeFile(recordTmp, recordText);
+  const entries = [...files.map((f) => ({ src: f.src, logical: `${names.logical}/${f.name}`, sha512: f.sha512 })),
+    { src: recordTmp, logical: `${names.logical}/${names.record}`, sha512: await sha512File(recordTmp) }];
+  const before = await readInventory(path.join(storage, names.object));
+  const head = before ? Number(before.head.slice(1)) : 0;
+  const version = `v${head + 1}`;
+  // The preservation record names the version it goes in, so it's made last.
+  const premisTmp = path.join(stageDir, names.premis);
+  await fsp.writeFile(premisTmp, premisFor({ version }));
+  entries.push({ src: premisTmp, logical: `${names.logical}/${names.premis}`, sha512: await sha512File(premisTmp) });
+  if (about && !headState(before).has(ABOUT)) {
+    const aboutTmp = path.join(stageDir, "about-this-archive.txt");
+    await fsp.writeFile(aboutTmp, about);
+    entries.push({ src: aboutTmp, logical: ABOUT, sha512: await sha512File(aboutTmp) });
   }
-  const recordDest = path.join(dir, names.record);
-  await fsp.writeFile(`${recordDest}.partial`, JSON.stringify(record, null, 2) + "\n");
-  await fsp.rename(`${recordDest}.partial`, recordDest);
-  return { dir, files: placed, record: recordDest };
+  // A Sitting already filed (a retry after the computer stopped) is left exactly as it
+  // was, provided its recordings are the same ones.
+  const held = headState(before);
+  const filed = await locate(storage, names.object, names.logical);
+  let filedIn;
+  if (filed) {
+    for (const f of files) {
+      const was = held.get(`${names.logical}/${f.name}`);
+      if (was && was !== f.sha512) throw new Error(`${f.name} is already in the archive with different contents. Nothing was overwritten. Please call Sondage.`);
+    }
+    filedIn = before.head;
+  } else {
+    const r = await addVersion(storage, names.object, entries, { message: `Sitting ${names.logical.split("-").pop()} filed`, user: { name: "Sondage desktop app" } });
+    filedIn = r.version;
+  }
+  const check = await verifyObject(path.join(storage, names.object));
+  if (!check.ok) throw new Error(`The archive didn't check out after filing: ${check.problems[0]}`);
+  const now = await locate(storage, names.object, names.logical);
+  const byName = Object.fromEntries(now.files.map((f) => [f.name, f.path]));
+  return { dir: now.dir, version: filedIn, files: byName, record: byName[names.record], premis: byName[names.premis] };
 }
+
+export const ABOUT = "00-about-this-archive/about-this-archive.txt";

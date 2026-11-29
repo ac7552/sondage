@@ -21,6 +21,14 @@ const archive = path.join(OUT, "sitting-desktop", "vault");
 const userData = path.join(OUT, "sitting-userdata");
 for (const p of [path.join(OUT, "sitting-desktop"), userData]) fs.rmSync(p, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
+// CLOUD=1: this computer is connected to a stand-in Dropbox (served by server.mjs), and
+// the archive's cloud copy is checked too.
+const CLOUD = !!process.env.CLOUD;
+if (CLOUD) {
+  fs.rmSync(path.join(OUT, "dropbox"), { recursive: true, force: true });
+  fs.mkdirSync(userData, { recursive: true });
+  fs.writeFileSync(path.join(userData, "dropbox.plain"), JSON.stringify({ refreshToken: "standin-refresh", accountId: "dbid:standin", email: "eleanor@example.com", name: "Eleanor Ruiz" }));
+}
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, `sitting-${name}.png`) });
 const step = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
 const fail = (m) => { throw new Error(m); };
@@ -31,7 +39,7 @@ const camera = (who) => { const f = path.join(OUT, `camera-${who}.y4m`); return 
 const app = await electron.launch({
   executablePath: path.join(DESK, "node_modules/electron/dist/electron"),
   args: [DESK, "--no-sandbox"],
-  env: { ...process.env, ...camera("fellow"), SONDAGE_USER_DATA: userData, SONDAGE_FAKE_MEDIA: "1", SONDAGE_SERVER_URL: "http://localhost:3999", SONDAGE_ARCHIVE_DIR: archive, SONDAGE_TSA_URL: "" },
+  env: { ...process.env, ...camera("fellow"), SONDAGE_USER_DATA: userData, SONDAGE_FAKE_MEDIA: "1", SONDAGE_SERVER_URL: "http://localhost:3999", SONDAGE_ARCHIVE_DIR: archive, SONDAGE_TSA_URL: "", ...(CLOUD ? { SONDAGE_DROPBOX_URL: "http://localhost:3999/dbx" } : {}) },
 });
 const win = await app.firstWindow();
 win.on("pageerror", (e) => console.log("FELLOW PAGEERROR", e.message));
@@ -157,6 +165,40 @@ for (const [i, side] of record.sides.entries()) {
   step(`  video: ${side.video.map((v) => `${v.who} (${(v.bytes / 1e6).toFixed(1)} MB, ${v.how.split(" (")[0].toLowerCase()})`).join("; ")}`);
 }
 step("record: " + JSON.stringify({ started_at: record.started_at, ended_at: record.ended_at, duration_seconds: record.duration_seconds, format: record.format, sides: record.sides.map((x) => [x.side, x.started_at, x.ended_at]) }));
+// OAIS: the archive is an OCFL object, this Sitting its first version, with its
+// preservation record and the guide to reading the archive; every file checks out.
+const objectDir = path.join(archive, "sondage-archive/2027-ruiz-eleanor");
+const inv = JSON.parse(fs.readFileSync(path.join(objectDir, "inventory.json"), "utf8"));
+if (fs.readFileSync(path.join(archive, "sondage-archive/0=ocfl_1.1"), "utf8") !== "ocfl_1.1\n") fail("the archive should be an OCFL storage root");
+if (fs.readFileSync(path.join(objectDir, "0=ocfl_object_1.1"), "utf8") !== "ocfl_object_1.1\n") fail("the Season should be an OCFL object");
+if (inv.head !== "v1" || inv.digestAlgorithm !== "sha512") fail("expected version v1, SHA-512");
+const sidecar = fs.readFileSync(path.join(objectDir, "inventory.json.sha512"), "utf8").split(" ")[0];
+if (sidecar !== crypto.createHash("sha512").update(fs.readFileSync(path.join(objectDir, "inventory.json"))).digest("hex")) fail("the inventory's sidecar doesn't match");
+let checked = 0;
+for (const [digest, paths] of Object.entries(inv.manifest)) for (const p of paths) {
+  if (crypto.createHash("sha512").update(fs.readFileSync(path.join(objectDir, p))).digest("hex") !== digest) fail(`${p} doesn't match the inventory`);
+  checked++;
+}
+const premisName = files.find((f) => /_premis_/.test(f));
+if (!premisName) fail("the Sitting should have its preservation record");
+const premis = fs.readFileSync(path.join(dir, premisName), "utf8");
+for (const want of ["<premis:eventType>capture</premis:eventType>", "<premis:eventType>ingestion</premis:eventType>", "fmt/142", "Eleanor Ruiz", "Dr. Samuel Reyes", "version v1"]) if (!premis.includes(want)) fail(`the preservation record should mention ${want}`);
+if (!fs.existsSync(path.join(objectDir, "v1/content/00-about-this-archive/about-this-archive.txt"))) fail("the archive should say how to read it");
+step(`archive: OCFL object 2027-ruiz-eleanor, ${inv.head}, ${checked} files, all match the inventory; preservation record ${premisName}`);
+
+if (CLOUD) {
+  // The cloud copy mirrors the archive exactly, inventory included.
+  const cloudObject = path.join(OUT, "dropbox/vault/sondage-archive/2027-ruiz-eleanor");
+  for (const [digest, paths] of Object.entries(inv.manifest)) for (const p of paths) {
+    const f = path.join(cloudObject, p);
+    if (!fs.existsSync(f) || crypto.createHash("sha512").update(fs.readFileSync(f)).digest("hex") !== digest) fail(`the cloud copy of ${p} is missing or different`);
+  }
+  for (const f of ["inventory.json", "inventory.json.sha512", "0=ocfl_object_1.1", "v1/inventory.json"]) {
+    if (!fs.readFileSync(path.join(cloudObject, f)).equals(fs.readFileSync(path.join(objectDir, f)))) fail(`the cloud's ${f} differs`);
+  }
+  step(`cloud copy: the whole archive mirrored in Dropbox (${checked} files and the inventory)`);
+}
+
 // The pause between sides isn't recorded.
 const gap = (new Date(record.sides[1].started_at) - new Date(record.sides[0].ended_at)) / 1000;
 if (gap < 2) fail(`expected a pause between the sides, saw ${gap}s`);

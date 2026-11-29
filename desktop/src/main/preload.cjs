@@ -52,6 +52,11 @@ contextBridge.exposeInMainWorld("sondage", {
     disconnect: () => call("storage:disconnect"),
     space: (minutes, video) => call("storage:space", { minutes, video }),
   },
+  // The archive's regular check: every file against its SHA-512.
+  archive: {
+    check: () => call("archive:check"),
+    lastCheck: () => call("archive:lastCheck"),
+  },
   // Where Sittings are filed: ideally a folder Google Drive or Dropbox keeps in step.
   folder: {
     status: () => call("folder:status"),

@@ -89,10 +89,11 @@ minutes.
    (so it is compressed by the call, and costs nothing extra to send). For each side the
    app builds one master, a WAV with two channels (the Senior Fellow on the left, the
    Scholar on the right, each untouched), joins each camera's video, and files everything
-   with one Sitting record:
+   with one Sitting record and its preservation record, as a new version of the Senior
+   Fellow's archive (see [The archive: OAIS](#the-archive-oais)):
 
    ```
-   vault/sondage-archive/2027-ruiz-eleanor/v1/content/03-sittings/sitting-03/
+   vault/sondage-archive/2027-ruiz-eleanor/v3/content/03-sittings/sitting-03/
      2027-ruiz-eleanor_sitting-03_master-side-a_2027-02-02.wav
      2027-ruiz-eleanor_sitting-03_master-side-b_2027-02-02.wav
      2027-ruiz-eleanor_sitting-03_video-senior-fellow-side-a_2027-02-02.webm
@@ -100,6 +101,7 @@ minutes.
      2027-ruiz-eleanor_sitting-03_video-scholar-side-a_2027-02-02.webm
      2027-ruiz-eleanor_sitting-03_video-scholar-side-b_2027-02-02.webm
      2027-ruiz-eleanor_sitting-03_sitting-record_2027-02-02.json
+     2027-ruiz-eleanor_sitting-03_premis_2027-02-02.xml
    ```
 
    The record holds the start and end of the Sitting and of each side, durations, the
@@ -131,10 +133,56 @@ and Convocation year) is set when they're added, or on their page in the admin s
 **Not decided yet (questions for Stephen):** the names for sides and videos (above); how
 the vinyl vendor gets the files (the Senior Fellow could share the Sitting's folder in their
 Google Drive with the vendor, read-only, alongside the cover art and certificate Sondage
-makes); whether the master should be two channels or one mixed track; whether each new Sitting should be a new OCFL version (`v2`, `v3`...)
-with an inventory, as OCFL proper requires, rather than every Sitting under `v1`; and the
-email's wording. Clock differences between the two computers aren't corrected, so the
+makes); whether the master should be two channels or one mixed track; and the email's wording.
+(Each new Sitting is now a new OCFL version, `v1`, `v2`, `v3`…, as OCFL requires.) Clock differences between the two computers aren't corrected, so the
 two channels can be a fraction of a second apart.
+
+## The archive: OAIS
+
+Each Senior Fellow's Sittings are kept the way OAIS (the Open Archival Information System
+reference model, ISO 14721) describes a long-term archive, so they can be read and trusted
+decades from now without Sondage.
+
+**One package per Season, stored as OCFL.** `vault/sondage-archive/` is an OCFL 1.1
+storage root (`0=ocfl_1.1`, `ocfl_layout.json`); each Season is an OCFL object named with
+its Season key (`0=ocfl_object_1.1`). Each Sitting is filed as a **new version** (`v1`,
+`v2`…): its files go under `vN/content/03-sittings/sitting-NN/`, and `inventory.json`
+(with its `inventory.json.sha512` sidecar, at the root and in each version) lists every
+file with its SHA-512 and every version's complete state. A version is never changed once
+written; an identical file isn't stored twice; a different file under a name already kept
+is refused. An archive made before this (Sittings under `v1/` with no inventory) is
+adopted as it stands, as version 1, nothing moved.
+
+```
+vault/sondage-archive/
+  0=ocfl_1.1   ocfl_layout.json
+  2027-ruiz-eleanor/
+    0=ocfl_object_1.1   inventory.json   inventory.json.sha512
+    v1/content/00-about-this-archive/about-this-archive.txt
+    v1/content/03-sittings/sitting-01/...
+    v2/content/03-sittings/sitting-02/...
+for-producers/for-producer-order-1042/...   (copies made for a producer: outside the archive)
+```
+
+| OAIS | In Sondage |
+| --- | --- |
+| Producer | The Senior Fellow and the Scholar, in a Sitting |
+| Submission Information Package (SIP) | The staged pieces on the Senior Fellow's computer: each 10-second piece hashed on arrival and chained (`desktop/src/core/capsule.js`) |
+| Ingest | Building each side's master and videos, the Sitting record and the preservation record, and filing them as a new version, checked after filing (`core/sitting.js`, `core/ocfl.js`) |
+| Archival Information Package (AIP) | The OCFL object: content, plus Preservation Description Information and Representation Information |
+| Preservation Description Information | The PREMIS 3.0 record per Sitting (`core/premis.js`). **Reference:** the Season key and Sitting. **Provenance:** capture of each side, the Scholar's transfer (pieces, hash chains), creation of the masters, fixity calculation, ingestion, fixity check; the people, the app and its version, the browser, the microphones. **Fixity:** SHA-512 of every file (also in the inventory and the Sitting record). **Context:** the Sitting it belongs to. **Access rights:** held by the Senior Fellow alone. |
+| Representation Information | `00-about-this-archive/about-this-archive.txt` (layout, names, formats, channel map, how to play and how to check), and PRONOM format identifiers in the PREMIS record (WAV fmt/142, WebM fmt/573, JSON fmt/817) |
+| Archival Storage | The Senior Fellow's own computer, plus a cloud copy: a Google Drive/Dropbox synced folder, or the direct Dropbox connection, which mirrors each new version and then the inventory |
+| Preservation Planning / monitoring | The app re-checks every file against the inventory at start and daily; Help shows "Checked 28 November: all 23 files are exactly as they were saved", and a problem shows on the home screen |
+| Dissemination Information Package (DIP) | The copies made for a producer (record, cassette, VHS): press-ready mixes with an order sheet of SHA-512s, made beside the archive, never inside it |
+| Data Management | The Sitting record and the PREMIS record travel with the files; the Sondage server holds only the times (for the email) and orders |
+| Administration | Sondage staff: Seasons, Sittings, orders (the website) |
+
+Not done yet: the PREMIS record is checked for well-formed XML in the tests but not yet
+validated against the PREMIS 3.0 schema in CI; repairing a changed file from the cloud
+copy is a helper's job for now (Help says what changed); and a fixity check isn't yet
+recorded back into the archive (it would need a new version each time, so it's kept in the
+app instead).
 
 ## Records, cassettes and VHS tapes (premium)
 

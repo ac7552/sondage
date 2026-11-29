@@ -226,10 +226,11 @@ export class Dropbox {
 
   // Uploads a local file to `remote` (inside the app folder) and checks that what
   // Dropbox stored is identical. Never overwrites a different file of the same name.
-  async upload(local, remote, { onProgress } = {}) {
+  // overwrite: only for files that change by design (the archive's inventory).
+  async upload(local, remote, { onProgress, overwrite = false } = {}) {
     const expected = await contentHash(local);
     const size = (await fsp.stat(local)).size;
-    const commit = { path: remote, mode: "add", autorename: false, mute: true };
+    const commit = { path: remote, mode: overwrite ? "overwrite" : "add", autorename: false, mute: true };
     let meta;
     try {
       if (size <= SINGLE_LIMIT) {

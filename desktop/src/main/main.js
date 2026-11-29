@@ -19,6 +19,8 @@ import { certificateHtml } from "../core/certificate.js";
 import { sittingNames, groupSides, joinChunks, writeMaster, sittingRecord, fileSitting } from "../core/sitting.js";
 import { detectSyncFolders, syncedBy as syncedFolder } from "../core/syncfolders.js";
 import { buildOrderPackage } from "../core/producer.js";
+import { premisXml, aboutText } from "../core/premis.js";
+import { locate, verifyObject, listObjects } from "../core/ocfl.js";
 import { Dropbox, startAuthorization, exchangeCode, REDIRECT_PORT, sittingsThatFit, VIDEO_MBPS } from "../core/dropbox.js";
 import http from "node:http";
 
@@ -442,7 +444,7 @@ handle("rec:seal", async ({ sessionId, historianSignature, historianPublicKey })
 // (and the Dropbox upload, if Dropbox is connected directly). Both are retried.
 
 // sides: [{ side, startedAt, endedAt }] from the room, for the times in the record.
-handle("rec:deliver", async ({ sessionId, seasonKey, sitting, startedAt, endedAt, interviewId, sides: times = [], sideMinutes }) => {
+handle("rec:deliver", async ({ sessionId, seasonKey, sitting, startedAt, endedAt, interviewId, sides: times = [], sideMinutes, people = {} }) => {
   const s = await rec(String(sessionId));
   const names = sittingNames({ seasonKey, sitting, date: startedAt });
   const groups = groupSides(s.state.tracks).filter((g) => g.fellowAudio.length);
@@ -454,7 +456,7 @@ handle("rec:deliver", async ({ sessionId, seasonKey, sitting, startedAt, endedAt
     const masterName = names.master(g.side);
     const masterTmp = path.join(s.dir, masterName);
     const master = await writeMaster({ fellowTracks: g.fellowAudio, scholarTracks: g.scholarAudio, chunkFile, outFile: masterTmp });
-    files.push({ src: masterTmp, name: masterName, sha512: master.sha512 });
+    files.push({ src: masterTmp, name: masterName, sha512: master.sha512, bytes: (await fsp.stat(masterTmp)).size, side: g.side, what: `Side ${String.fromCharCode(64 + g.side)} master: channel 1 (left) the Senior Fellow, channel 2 (right) the Scholar` });
     const videos = [];
     for (const [who, tracks] of [["senior-fellow", g.fellowVideo], ["scholar", g.scholarVideo]]) {
       let part = 0;
@@ -462,7 +464,7 @@ handle("rec:deliver", async ({ sessionId, seasonKey, sitting, startedAt, endedAt
         const name = names.video(g.side, who, ++part);
         const tmp = path.join(s.dir, name);
         const joined = await joinChunks(t.chunks.map((c) => chunkFile(t, c)), tmp);
-        files.push({ src: tmp, name, sha512: joined.sha512 });
+        files.push({ src: tmp, name, sha512: joined.sha512, bytes: joined.bytes, side: g.side, what: `${who === "senior-fellow" ? "The Senior Fellow's" : "The Scholar's"} camera, Side ${String.fromCharCode(64 + g.side)}${t.info?.source === "call" ? ", as seen during the call" : ""}` });
         videos.push({ name, who, ...joined, mimeType: (t.info?.mimeType || "video/webm").split(";")[0], source: t.info?.source });
       }
     }
@@ -471,27 +473,83 @@ handle("rec:deliver", async ({ sessionId, seasonKey, sitting, startedAt, endedAt
   }
   const record = sittingRecord({ seasonKey, sitting, startedAt, endedAt, sides, sideMinutes });
   const root = store.config().archiveDir;
-  const placed = await fileSitting({ root, names, files, record });
+  // Filed as a new version of the Senior Fellow's archive (OCFL), with its preservation
+  // record (PREMIS) and, the first time, the guide to reading the archive.
+  const filedAt = new Date().toISOString();
+  const placed = await fileSitting({
+    root, names, files, record, stageDir: s.dir, about: aboutText({ seasonKey }),
+    premisFor: ({ version }) => premisXml({
+      sitting: { seasonKey, sitting, startedAt, endedAt, sides: times },
+      files: [...files.map((f) => ({ ...f, logical: `${names.logical}/${f.name}` })), { logical: `${names.logical}/${names.record}`, name: names.record, what: "The Sitting record" }],
+      people, tracks: Object.values(s.state.tracks), filedAt, version,
+      software: { app: "Sondage desktop app", version: app.getVersion(), electron: process.versions.electron, os: `${process.platform} ${process.arch}` },
+    }),
+  });
   // The filed copies are verified, so the staged pieces can go.
   await fsp.rm(s.dir, { recursive: true, force: true });
   sessions.delete(String(sessionId));
 
-  const remoteDir = "/vault/" + names.folder.join("/");
   queue([
-    ...(store.readSecret("dropbox") ? [
-      ...Object.entries(placed.files).map(([name, local]) => ({ kind: "upload", local, remote: `${remoteDir}/${name}`, label: name.endsWith(".wav") ? "recording" : "video" })),
-      { kind: "upload", local: placed.record, remote: `${remoteDir}/${names.record}`, label: "Sitting record" },
-    ] : []),
+    ...(store.readSecret("dropbox") ? await archiveUploads(root, names) : []),
     ...(interviewId ? [{ kind: "email", interviewId, started_at: new Date(startedAt).toISOString(), ended_at: new Date(endedAt).toISOString() }] : []),
   ]);
   const durationSeconds = record.duration_seconds;
   const firstMaster = placed.files[sides[0].masterName];
   store.writeConfig({ lastSitting: { dir: placed.dir, master: firstMaster, record: placed.record, durationSeconds, sides: sides.length, at: new Date().toISOString() } });
   return {
-    dir: placed.dir, record: placed.record, files: Object.keys(placed.files), durationSeconds,
+    dir: placed.dir, record: placed.record, files: Object.keys(placed.files), durationSeconds, version: placed.version,
     sides: sides.map((x) => ({ side: x.side, master: x.masterName, sha512: x.master.sha512, durationSeconds: x.master.durationSeconds, videos: x.videos.map((v) => v.name) })),
     sync: syncedBy(root),
   };
+});
+
+// The cloud copy of the archive mirrors it: the new version's files first, then the
+// archive's own files, the inventory last (so the cloud's list never names a file that
+// isn't there yet). Paths in Dropbox match the ones on this computer, under /vault.
+async function archiveUploads(root, names) {
+  const objectDir = path.join(root, names.storage, names.object);
+  const inv = JSON.parse(await fsp.readFile(path.join(objectDir, "inventory.json"), "utf8"));
+  const remote = (local) => "/vault/" + path.relative(root, local).split(path.sep).join("/");
+  const walk = async (dir) => (await fsp.readdir(dir, { withFileTypes: true })).flatMap((e) => (e.isDirectory() ? [] : [path.join(dir, e.name)]))
+    .concat(...(await Promise.all((await fsp.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => walk(path.join(dir, e.name))))));
+  const versionFiles = (await walk(path.join(objectDir, inv.head))).filter((f) => !/inventory\.json/.test(path.basename(f)));
+  const label = (f) => (f.endsWith(".wav") ? "recording" : f.endsWith(".webm") ? "video" : "archive");
+  return [
+    ...versionFiles.map((local) => ({ kind: "upload", local, remote: remote(local), label: label(local) })),
+    ...["0=ocfl_1.1", "ocfl_layout.json"].map((n) => path.join(root, names.storage, n)).map((local) => ({ kind: "upload", local, remote: remote(local), label: "archive" })),
+    ...[path.join(objectDir, "0=ocfl_object_1.1"), path.join(objectDir, inv.head, "inventory.json"), path.join(objectDir, inv.head, "inventory.json.sha512")].map((local) => ({ kind: "upload", local, remote: remote(local), label: "archive" })),
+    ...[path.join(objectDir, "inventory.json"), path.join(objectDir, "inventory.json.sha512")].map((local) => ({ kind: "upload", local, remote: remote(local), label: "archive", overwrite: true })),
+  ];
+}
+
+// ---------------------------------------------------------------- the archive, checked over time
+//
+// OAIS asks that an archive keep checking what it holds. Every day (and at start), the app
+// recomputes the SHA-512 of every file in the Senior Fellow's archive and compares it
+// with the inventory. The result shows in Help; a problem shows on the home screen.
+let checking = null;
+async function checkArchive() {
+  if (checking) return checking;
+  checking = (async () => {
+    const storage = path.join(store.config().archiveDir, "sondage-archive");
+    const objects = await listObjects(storage);
+    const results = [];
+    for (const dir of objects) results.push({ id: path.basename(dir), ...(await verifyObject(dir)) });
+    const summary = { at: new Date().toISOString(), objects: results.length, files: results.reduce((n, r) => n + r.files, 0), ok: results.every((r) => r.ok), problems: results.flatMap((r) => r.problems.map((p) => `${r.id}: ${p}`)).slice(0, 20) };
+    store.writeConfig({ lastArchiveCheck: summary });
+    return summary;
+  })();
+  try {
+    return await checking;
+  } finally {
+    checking = null;
+  }
+}
+handle("archive:check", () => checkArchive());
+handle("archive:lastCheck", () => store.config().lastArchiveCheck || null);
+app.whenReady().then(() => {
+  setTimeout(() => checkArchive().catch(() => {}), 20 * 1000);
+  setInterval(() => checkArchive().catch(() => {}), 24 * 60 * 60 * 1000);
 });
 
 // ---------------------------------------------------------------- where Sittings are filed
@@ -597,16 +655,21 @@ const orderProgress = (msg) => BrowserWindow.getAllWindows()[0]?.webContents.sen
 
 handle("order:send", async ({ order, seasonKey }) => {
   const names = sittingNames({ seasonKey, sitting: order.sitting, date: new Date() });
-  const sittingDir = path.join(store.config().archiveDir, ...names.folder);
-  if (!fs.existsSync(sittingDir)) throw new Error(`Sitting ${String(order.sitting).padStart(2, "0")} isn't on this computer. Please call Sondage.`);
+  const root = store.config().archiveDir;
+  const found = await locate(path.join(root, names.storage), names.object, names.logical);
+  if (!found) throw new Error(`Sitting ${String(order.sitting).padStart(2, "0")} isn't on this computer. Please call Sondage.`);
+  // The copy for the producer goes beside the archive, never inside it: a version is
+  // never changed once written.
+  const sittingDir = found.dir;
+  const workDir = path.join(root, "for-producers");
   orderProgress({ step: "make" });
-  const pkg = await buildOrderPackage({ sittingDir, order, onProgress: (p) => orderProgress({ step: "make", ...p }) });
+  const pkg = await buildOrderPackage({ sittingDir, outRoot: workDir, order, onProgress: (p) => orderProgress({ step: "make", ...p }) });
   const files = pkg.files.map(({ name, sha512, bytes, what }) => ({ name, sha512, bytes, what }));
   const client = dropbox();
   // Without a Dropbox connection, the folder is ready here for a helper to share.
   if (!client) return { url: null, dir: pkg.dir, folder: pkg.folderName, files };
 
-  const remote = `/vault/${names.folder.join("/")}/${pkg.folderName}`;
+  const remote = `/vault/for-producers/${pkg.folderName}`;
   const total = pkg.files.reduce((n, f) => n + f.bytes, 0);
   const space = await client.space().catch(() => null);
   if (space && space.free < total) {
@@ -667,7 +730,7 @@ async function flushOutbox() {
             full.full = true;
             throw full;
           }
-          await client.upload(item.local, item.remote, { onProgress: (done, total) => notify({ id: item.id, label: item.label, done, total }) });
+          await client.upload(item.local, item.remote, { overwrite: !!item.overwrite, onProgress: (done, total) => notify({ id: item.id, label: item.label, done, total }) });
         } else if (item.kind === "email") {
           await api("POST", `/api/v1/interviews/${item.interviewId}/sitting`, { started_at: item.started_at, ended_at: item.ended_at });
         }

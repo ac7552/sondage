@@ -14,8 +14,9 @@ test("names follow Stephen's pattern, one master per side", () => {
   assert.equal(n.video(1, "senior-fellow"), "2027-alvarez-maria_sitting-03_video-senior-fellow-side-a_2027-02-02.webm");
   assert.equal(n.video(2, "scholar", 2), "2027-alvarez-maria_sitting-03_video-scholar-side-b-2_2027-02-02.webm");
   assert.equal(n.record, "2027-alvarez-maria_sitting-03_sitting-record_2027-02-02.json");
-  assert.equal(n.folder.join("/"), "sondage-archive/2027-alvarez-maria/v1/content/03-sittings/sitting-03");
-  for (const name of [n.master(1), n.video(1, "scholar"), n.record, ...n.folder]) assert.match(name, /^[a-z0-9_.-]+$/);
+  assert.equal(`${n.storage}/${n.object} · ${n.logical}`, "sondage-archive/2027-alvarez-maria · 03-sittings/sitting-03");
+  assert.equal(n.premis, "2027-alvarez-maria_sitting-03_premis_2027-02-02.xml");
+  for (const name of [n.master(1), n.video(1, "scholar"), n.record, n.premis, n.object, ...n.logical.split("/")]) assert.match(name, /^[a-z0-9_.-]+$/);
   assert.throws(() => n.video(1, "someone"), /Not a person/);
   assert.equal(sideLetter(2), "b");
 });
@@ -83,7 +84,10 @@ test("segments are ordered, and filing never overwrites a different master", asy
   const record = sittingRecord({ seasonKey: "2027-alvarez-maria", sitting: 1, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", sides: [{ side: 1, masterName: names.master(1), master }] });
   const root = path.join(dir, "vault");
   const files = [{ src: path.join(dir, "m.wav"), name: names.master(1), sha512: master.sha512 }];
-  const placed = await fileSitting({ root, names, files, record });
+  const stageDir = await fsp.mkdtemp(path.join(os.tmpdir(), "stage-"));
+  const file = (extra = {}) => fileSitting({ root, names, files, record, stageDir, about: "ABOUT THIS ARCHIVE\n", premisFor: ({ version }) => `<premis version="${version}"/>\n`, ...extra });
+  const placed = await file();
+  assert.equal(placed.version, "v1");
   const where = placed.files[names.master(1)];
   assert.equal(where, path.join(root, "sondage-archive/2027-alvarez-maria/v1/content/03-sittings/sitting-01/2027-alvarez-maria_sitting-01_master-side-a_2027-02-02.wav"));
   const saved = JSON.parse(await fsp.readFile(placed.record, "utf8"));
@@ -91,9 +95,12 @@ test("segments are ordered, and filing never overwrites a different master", asy
   assert.equal(saved.duration_seconds, +(100 / 48000).toFixed(3));
   assert.equal(saved.channels["1 (left)"], "Senior Fellow");
 
-  await fileSitting({ root, names, files, record }); // same again: fine
+  assert.equal(await fsp.readFile(placed.premis, "utf8"), '<premis version="v1"/>\n');
+  assert.equal(await fsp.readFile(path.join(root, "sondage-archive/2027-alvarez-maria/v1/content/00-about-this-archive/about-this-archive.txt"), "utf8"), "ABOUT THIS ARCHIVE\n");
+
+  assert.equal((await file()).version, "v1"); // filed again (a retry): left exactly as it was
   const other = await writeMaster({ fellowTracks: [track("fellow-audio", "fellow", 48000, [{ length: 100, file: await stage(dir, "g", Array(100).fill(0.9)) }])], scholarTracks: [], chunkFile: (_t, c) => c.file, outFile: path.join(dir, "m2.wav") });
-  await assert.rejects(fileSitting({ root, names, files: [{ src: path.join(dir, "m2.wav"), name: names.master(1), sha512: other.sha512 }], record }), /already exists with different contents/);
+  await assert.rejects(file({ files: [{ src: path.join(dir, "m2.wav"), name: names.master(1), sha512: other.sha512 }] }), /already in the archive with different contents/);
 });
 
 test("tracks are sorted into sides; one from before sides counts as Side A", () => {

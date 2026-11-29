@@ -10,8 +10,9 @@ a way to get recordings back on a new computer or to an heir.
 minutes and stops by itself; after a short pause, Side B does the same. For each side, a
 two-channel recording (the Senior Fellow left, the Scholar right, 32-bit float WAV) and both
 cameras' video are filed under Stephen's names, with one Sitting record, in the Senior
-Fellow's Google Drive folder (or a `vault` folder on their desktop), and a confirming email
-goes out. The Scholar keeps no copy. Everything else is still here, behind
+Fellow's Google Drive folder (or a `vault` folder on their desktop), kept as an OAIS-style
+archive (an OCFL object per Season, a version per Sitting, a PREMIS preservation record,
+checked daily), and a confirming email goes out. The Scholar keeps no copy. Everything else is still here, behind
 [feature switches](docs/how-it-works.md#feature-switches), off by default.
 
 ### Sondage in action
