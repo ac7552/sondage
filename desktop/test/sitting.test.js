@@ -196,7 +196,7 @@ test("Google Drive, Dropbox and iCloud folders are found where their apps put th
   ]);
   const io = {
     isDir: (p) => dirs.has(p),
-    list: (p) => [...dirs].filter((d) => path.dirname(d) === p).map((d) => path.basename(d)),
+    list: (p) => [...dirs].filter((d) => path.posix.dirname(d) === p).map((d) => path.posix.basename(d)),
   };
   const found = detectSyncFolders({ home, platform: "darwin", io });
   assert.deepEqual(found.map((f) => f.label), ["Google Drive", "Dropbox", "iCloud Drive"]);

@@ -6,7 +6,7 @@
 // Found by looking where each app puts its folder. Nothing is created here.
 
 import fs from "node:fs";
-import path from "node:path";
+import nodePath from "node:path";
 
 const LABELS = {
   "google-drive": "Google Drive",
@@ -34,6 +34,8 @@ const realFs = {
 
 // Returns [{ kind, label, path }], most likely first, each folder once.
 export function detectSyncFolders({ home, platform = process.platform, io = realFs } = {}) {
+  // Paths follow the platform asked about (so a Mac's layout can be checked anywhere).
+  const path = platform === "win32" ? nodePath.win32 : nodePath.posix;
   const found = [];
   const within = (a, b) => a === b || a.startsWith(b + path.sep) || b.startsWith(a + path.sep);
   // Each folder once; and not both "Google Drive" and the "My Drive" inside it.
@@ -68,7 +70,7 @@ export function detectSyncFolders({ home, platform = process.platform, io = real
 }
 
 // Which cloud app, if any, keeps `dir` in step with the cloud.
-export function syncedBy(dir, folders) {
+export function syncedBy(dir, folders, path = nodePath) {
   const d = path.resolve(dir);
   return folders.find((f) => d === path.resolve(f.path) || d.startsWith(path.resolve(f.path) + path.sep)) || null;
 }

@@ -142,10 +142,10 @@ class JournalAndMatchingTest < ActionDispatch::IntegrationTest
   test "historians see only Fellows who are looking, and only a short card" do
     sign_in @other_historian
     get match_path
-    refute_includes response.body, "I'd like to be Fellow's historian"
+    refute_includes response.body, CGI.escapeHTML("I'd like to be Fellow's historian")
     @fellow.update!(seeking_historian: true)
     get match_path
-    assert_includes response.body, "I'd like to be Fellow's historian"
+    assert_includes response.body, CGI.escapeHTML("I'd like to be Fellow's historian")
     get fellow_path(@fellow)
     assert_response :not_found # the full profile stays closed until a match
   end

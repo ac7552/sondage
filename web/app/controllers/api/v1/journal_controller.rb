@@ -69,7 +69,7 @@ class Api::V1::JournalController < Api::V1::BaseController
     bytes = Base64.strict_decode64(v[:base64])
     raise ActionController::BadRequest, "Voice recording is too long" if bytes.bytesize > JournalEntry::MAX_VOICE
     ext = { "audio/webm" => "webm", "audio/ogg" => "ogg", "audio/mp4" => "m4a", "audio/wav" => "wav" }[v[:content_type].to_s.split(";").first] || "audio"
-    entry.voice.attach(io: StringIO.new(bytes), filename: "journal-#{Time.current.strftime('%Y%m%d-%H%M%S')}.#{ext}", content_type: v[:content_type].to_s.split(";").first)
+    entry.voice.attach(io: StringIO.new(bytes), filename: "journal-#{Time.current.strftime('%Y%m%d-%H%M%S')}.#{ext}", content_type: v[:content_type].to_s.split(";").first, identify: false) # an audio-only WebM looks like video to a byte sniffer; the declared type is checked against VOICE_TYPES
   rescue ArgumentError
     raise ActionController::BadRequest, "The voice recording didn't arrive in one piece"
   end
