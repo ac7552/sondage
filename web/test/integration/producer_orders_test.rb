@@ -47,7 +47,7 @@ class ProducerOrdersTest < ActionDispatch::IntegrationTest
     o = order!
     get "/api/v1/me", headers: @auth
     mine = response.parsed_body["orders"].first
-    assert_equal({ "id" => o.id, "format" => "vinyl", "copies" => 2, "sitting" => 3, "status" => "ordered", "remove_link" => false }, mine.except("producer", "share_url"))
+    assert_equal({ "id" => o.id, "format" => "vinyl", "copies" => 2, "sitting" => 3, "accession_type" => "voice_capsule", "episode" => nil, "number" => 1, "status" => "ordered", "remove_link" => false }, mine.except("producer", "share_url"))
     assert_nil mine["share_url"]
 
     assert_enqueued_emails 1 do
