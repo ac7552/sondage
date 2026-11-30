@@ -51,20 +51,22 @@ Demo accounts, password `sondage-demo-2026`: `admin@sondage.test`,
 `historian@sondage.test`, and `eleanor@sondage.test` (the Senior Fellow; also signs in to
 the desktop app).
 
-**A demo Sitting:** start the web app with `SIDE_MINUTES=10 bin/rails server` (two sides of
-ten minutes; 22 by default). As the Scholar, open Eleanor's Sitting in a browser and press
-**Join**. In the desktop app, as Eleanor, press **Connect**: Side A records, stops by itself,
-and after a pause either of you presses **Record** for Side B. The files appear in `vault`
+**A demo recording:** start the web app with `SIDE_MINUTES=10 bin/rails server` (two sides of
+ten minutes; 22 by default). As the Scholar (`historian@sondage.test`, *My practice*), open
+Eleanor's recording and press **Join** in the room. In the desktop app, sign in with the
+setup code the seeds print (or as a helper with Eleanor's email), and press **Join**, then
+**Record**: Side A stops by itself, and Eleanor presses **Record** for Side B. Who does what,
+and which parts are our recommendations: [Resounder](docs/how-it-works.md#resounder-who-does-what). The files appear in `vault`
 on the desktop, or in `My Drive/vault` if Google Drive for desktop is installed and was
 chosen on first sign-in.
-`SONDAGE_FEATURES=producer_orders` adds the premium tier: a producer makes a vinyl record,
-cassette or VHS tape of a Sitting from a press-ready copy the app shares from the Senior
-Fellow's Dropbox ([details](docs/how-it-works.md#records-cassettes-and-vhs-tapes-premium);
-the producer signs in as `producer@sondage.test`). `SONDAGE_FEATURES=all` switches every
+`SONDAGE_FEATURES=producer_orders` adds Press Further: a vendor makes a vinyl record,
+cassette, thumb drive or bound transcript from the record-ready copy the app shares from
+the Speaker's Dropbox ([details](docs/how-it-works.md#press-further-vendor-orders); the
+vendor signs in as `producer@sondage.test`). `SONDAGE_FEATURES=all` switches every
 earlier feature back on.
 
 Tests: `npm test` in `desktop/`, `bin/rails test` in `web/`, and in `e2e/`
-`SONDAGE_FEATURES= SIDE_MINUTES=0.25 node server.mjs &` then `node e2e-sitting.mjs` (and
+`SONDAGE_FEATURES= SIDE_MINUTES=0.25 PAUSE_LIMIT=15 node server.mjs &` then `node e2e-sitting.mjs` (and
 `e2e-folder.mjs`) for the first version. For the full set,
 `node server.mjs &` then `node e2e-call.mjs` (under `xvfb-run` on Linux). CI runs all of
 them, plus checks that the shared copies and published script hashes are current.

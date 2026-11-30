@@ -174,7 +174,7 @@ for-producers/for-producer-order-1042/...   (copies made for a producer: outside
 | Representation Information | `00-about-this-archive/about-this-archive.txt` (layout, names, formats, channel map, how to play and how to check), and PRONOM format identifiers in the PREMIS record (WAV fmt/142, WebM fmt/573, JSON fmt/817) |
 | Archival Storage | The Senior Fellow's own computer, plus a cloud copy: a Google Drive/Dropbox synced folder, or the direct Dropbox connection, which mirrors each new version and then the inventory |
 | Preservation Planning / monitoring | The app re-checks every file against the inventory at start and daily; Help shows "Checked 28 November: all 23 files are exactly as they were saved", and a problem shows on the home screen |
-| Dissemination Information Package (DIP) | The copies made for a producer (record, cassette, VHS): press-ready mixes with an order sheet of SHA-512s, made beside the archive, never inside it |
+| Dissemination Information Package (DIP) | Each side's record-ready file (both voices centred, 44.1 kHz 24-bit), filed beside the archival file; a vendor's folder holds copies of these with an order sheet of SHA-512s, made beside the archive, never inside it |
 | Data Management | The Sitting record and the PREMIS record travel with the files; the Sondage server holds only the times (for the email) and orders |
 | Administration | Sondage staff: Seasons, Sittings, orders (the website) |
 
@@ -184,50 +184,94 @@ copy is a helper's job for now (Help says what changed); and a fixity check isn'
 recorded back into the archive (it would need a new version each time, so it's kept in the
 app instead).
 
-## Records, cassettes and VHS tapes (premium)
+## Resounder: who does what
 
-Switched on with `producer_orders`. A producer makes a vinyl record, cassette or VHS tape
-of one Sitting; each 22-minute side becomes one side of the record or tape.
+Built on branch `resounder-cls` from Stephen's feedback. Where he hadn't decided, the
+build follows our recommendation, marked **(rec.)** below; each is easy to change.
 
-1. **Sondage takes the order** on the Senior Fellow's page (Records and tapes → Order a
-   record or tape): what to make, how many, which Sitting, which producer, and the
-   addresses to post the copies to. Producers have their own accounts (role `producer`)
-   and see only their orders.
-2. **The Senior Fellow presses one button**, "Send it to Northside Pressing", on their
-   home screen. The app makes a copy ready for pressing, beside the Sitting:
+**The Speaker** (the Senior Fellow) uses the desktop app, in four moments:
 
-   ```
-   sitting-03/for-producer-order-1042/
-     2027-ruiz-eleanor_sitting-03_press-side-a_2027-02-02.wav
-     2027-ruiz-eleanor_sitting-03_press-side-b_2027-02-02.wav
-     2027-ruiz-eleanor_sitting-03_order-1042_2027-02-02.json
-   ```
+1. **Plug In.** The app is signed in once with a setup code from their CLS (**rec.**:
+   eight letters, works once, for 14 days; no password to remember). *Recording
+   destination* lists where every recording is kept: this computer's folder plus at least
+   two more (a Google Drive or Dropbox folder, an external drive, Dropbox) (**rec.**:
+   three in all), and the Family Liaison, who can see the archive folder. Join stays off
+   until all are ticked.
+2. **Record It.** Home shows the next recording (a Voice Capsule, or a Season episode
+   named for one of the Six Frames) and **Join**. Nothing records until the Speaker
+   presses **Record**. **Pause** carries on with the time left on the side; there is no
+   Stop and no Leave while the tape runs. Each side is 22 minutes and stops by itself;
+   the break between sides is a pause. A pause longer than ten minutes ends the cassette
+   there, filed as unfinished (**rec.**). Beeps in the headphones a minute before the end
+   of a side and in the last ten seconds (**rec.**; with headphones they aren't in the
+   recording). Audio only. *Record on your own* makes a private addendum (one channel),
+   as many as the CLS allowed. The archive door shows every recording as a stack of
+   cassettes; there's no playback in the app.
+3. **File Away.** Both voices arrived → filed in the archive → copied to each other place
+   → the Family Liaison can see it → the confirming email (wording pending). The archive's
+   own layout scrolls past while it's filed.
+4. **Press Further.** Information only: what a recording can become (vinyl, cassette,
+   thumb drive, bound transcript) (**rec.**: partners are placeholders until Stephen names
+   them). The CLS orders; the Speaker presses nothing.
 
-   The masters keep each voice on its own channel, which would put the Senior Fellow in
-   one speaker and the Scholar in the other on a record. So each **press** file has both
-   voices in the centre, raised so the loudest moment is at -1 dBFS (by at most 24 dB),
-   and is otherwise untouched: 24-bit stereo WAV at the recording's own rate. For VHS the
-   folder also gets each camera's video. The order sheet lists every file with its
-   SHA-512. A master that has changed since it was recorded stops the order.
-3. **Shared from their own Dropbox, one folder only.** The app uploads that folder and
-   creates a view-only link to it, which goes to Sondage and from there to the producer
-   (by email and on their order page). The masters and every other Sitting stay
-   private. Without a Dropbox connection, the folder is ready on the computer and a
-   helper shares it and pastes the link on the order page.
-4. **The producer works through the order page**: open the files, "Files received and
-   checked", "It's made", "Posted", and "I've deleted my copy of the files". Each step is
-   in the audit log.
-5. **The link comes down** once the producer has the files: the app sees it in
-   `/api/v1/me` and removes the link in Dropbox, then tells Sondage.
+**What's filed, per recording** (`core/sitting.js`, `core/producer.js`):
 
-Sondage never holds the recording, only the order and (while the producer needs it)
-the link. Sharing needs the Dropbox app's `sharing.write` permission: in the Dropbox App
-Console, under Permissions, tick **sharing.write** and submit. A Dropbox connected
-before this needs connecting again (Help → Disconnect, then Connect).
+```
+03-sittings/formation/
+  raw/2027-ruiz-eleanor_formation_archival-side-a_2027-02-02.wav   AIP: exactly as recorded
+  raw/2027-ruiz-eleanor_formation_archival-side-b_2027-02-02.wav
+  2027-ruiz-eleanor_formation_record-ready-side-a_2027-02-02.wav   DIP: what vendors use
+  2027-ruiz-eleanor_formation_record-ready-side-b_2027-02-02.wav
+  2027-ruiz-eleanor_formation_sitting-record_2027-02-02.json
+  2027-ruiz-eleanor_formation_premis_2027-02-02.xml
+  2027-ruiz-eleanor_formation_lsp-confirmation_2027-02-02.json     (a later version)
+```
 
-Not decided yet: the producer's file specifications (ask the vendor), the cover art and
-certificate Sondage supplies, and whether VHS should get one finished video (both faces,
-Side A then B) made by the app rather than the separate camera files.
+The archival file is 32-bit float at the rate recorded, the Speaker left and the Scholar
+right. The record-ready file has both voices centred, raised so the loudest moment is
+-1 dBFS, converted to 44.1 kHz 24-bit with a band-limited (windowed-sinc) resampler
+(**rec.**: the names "archival" and "record-ready", and 44.1 kHz for the DIP while the AIP
+keeps the native rate). Voice Capsules and addenda are numbered (`voice-capsule-01`,
+`addendum-03`) (**rec.**). A 44-minute recording is about 1 GB archival and 0.7 GB
+record-ready, so a 2 GB thumb drive holds the record-ready files and their record (**rec.**).
+
+**The Certified Legacy Scholar** (an independent contractor) uses *My practice* on the
+website: add a Speaker and their details (in-app intake, **rec.** in place of Typeform),
+name the Family Liaison and tick when the archive folder is shared with them (**rec.**:
+shared from the Speaker's computer through Google Drive or Dropbox; the CLS confirms it),
+make a setup code, book recordings with Press Further add-ons, reschedule or cancel, and
+allow private addenda (the CLS sees only that one exists). **Credits (rec.):** one credit
+per recording; reserved when booked, spent at the first Record, released if cancelled
+before then; each addendum allowed reserves one. Bought with Stripe Checkout
+(`STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`; webhook at
+`/stripe/webhook`), or granted by Sondage (Invite → Grant credits). A lapsed certification
+stops the practice until renewed (`bin/rails certifications:expire`, daily).
+
+**The Licensed Sound Professional** reviews each recording's **audio report**, made on the
+Speaker's computer as it's filed (`core/report.js`): format, that the browser's processing
+was off, that every 10-second piece arrived, levels and clipping per voice, and how much
+sound is above 10 kHz (a compressed or muffled recording has almost none). Each check
+says ok, look or problem. They confirm, or ask for attention with a note, on the *Sound
+checks* page; the app files their word in the archive as a new version (**rec.**: they
+review this evidence per recording and listen only where it says look or problem, rather
+than listen to every recording in full).
+
+**Vendors** get one folder per order, shared from the Speaker's Dropbox, view-only, with
+only the record-ready files and an order sheet; the link comes down once they have the
+files (**rec.**: access through a shared folder rather than the vendor signing in to the
+Speaker's cloud). Sondage never holds a recording.
+
+## Press Further: vendor orders
+
+Switched on with `producer_orders`. The CLS chooses add-ons when booking (vinyl, cassette,
+thumb drive, bound transcript; no VHS) and a vendor. Once the recording is filed, the
+Speaker's app makes the vendor's folder from the record-ready files, beside the archive
+(never inside it), checks each against the record's SHA-512, puts it in their Dropbox,
+shares that one folder view-only and tells Sondage, which emails the vendor. The vendor
+works through their order page (received, made, posted, deleted their copy); the link
+comes down when they have the files. Without a Dropbox connection the folder is ready on
+the computer for a helper to share. Sharing needs the Dropbox app's `sharing.write`
+permission.
 
 ## Feature switches
 
@@ -248,7 +292,7 @@ same list from the server. A switched-off feature's pages answer "not found".
 | `device_check` | The headphone and microphone steps before a Sitting |
 | `room_checklist` | The Scholar's room checklist and test clip |
 | `record_video` | Recording video in the full product (the first version always keeps it) |
-| `producer_orders` | Records, cassettes and VHS tapes made by a producer (premium) |
+| `producer_orders` | Records, cassettes, thumb drives and transcripts made by a vendor (Press Further) |
 
 The tests run with everything on (`web/test`), except where they test the first version.
 

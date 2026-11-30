@@ -221,4 +221,14 @@ AuditEvent.record!("seed.loaded", actor: admin, fellow: eleanor) unless eleanor.
 # A producer, for records, cassettes and VHS tapes (SONDAGE_FEATURES=producer_orders).
 User.find_or_create_by!(email: "producer@sondage.test") { |u| u.name = "Northside Pressing"; u.role = "producer"; u.password = PASSWORD }
 
-puts "Seeded. Sign in as admin@sondage.test, historian@sondage.test, historian2@sondage.test, eleanor@sondage.test, walter@sondage.test or producer@sondage.test with password #{PASSWORD}"
+# Resounder: Dr. Reyes is Eleanor's Certified Legacy Scholar with a few credits; a
+# Licensed Sound Professional reviews the audio reports; Eleanor's Family Liaison.
+historian.update!(certification_number: "CLS-0007", certification_expires_on: 1.year.from_now.to_date) if historian.certification_number.blank?
+CreditEntry.create!(user: historian, amount: 6, kind: "grant", created_by: admin, note: "Demo credits") unless historian.credit_entries.exists?
+User.find_or_create_by!(email: "lsp@sondage.test") { |u| u.name = "Ana Ortiz"; u.role = "lsp"; u.password = PASSWORD; u.certification_number = "LSP-0042"; u.certification_expires_on = 1.year.from_now.to_date }
+eleanor = eleanor_user.fellow
+eleanor.update!(historian:, liaison_name: "Marco Ruiz", liaison_relationship: "son", liaison_email: "marco@example.com", addenda_allocated: 2) if eleanor && eleanor.liaison_name.blank?
+_code_record, demo_code = SetupCode.issue!(eleanor, by: historian) if eleanor
+
+puts "Seeded. Sign in as admin@sondage.test, historian@sondage.test (the CLS), lsp@sondage.test, historian2@sondage.test, eleanor@sondage.test, walter@sondage.test or producer@sondage.test with password #{PASSWORD}"
+puts "Eleanor's desktop app setup code: #{demo_code}" if demo_code
