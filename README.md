@@ -5,14 +5,17 @@ Fellow's own computer exactly as it sounded, sealed so any change is detectable,
 encrypted so only the Fellow can open it. Around it: a life timeline, a journal, and
 a way to get recordings back on a new computer or to an heir.
 
-**Right now it runs as the first version, Sondage Resounder:** the Senior Fellow presses
-**Connect** and a cassette recorder appears on their screen. Side A records for up to 22
-minutes and stops by itself; after a short pause, Side B does the same. For each side, a
-two-channel recording (the Senior Fellow left, the Scholar right, 32-bit float WAV) and both
-cameras' video are filed under Stephen's names, with one Sitting record, in the Senior
-Fellow's Google Drive folder (or a `vault` folder on their desktop), kept as an OAIS-style
-archive (an OCFL object per Season, a version per Sitting, a PREMIS preservation record,
-checked daily), and a confirming email goes out. The Scholar keeps no copy. Everything else is still here, behind
+**Right now it runs as the first version, Sondage Resounder:** the Speaker (the Senior
+Fellow) presses **Join**, then **Record**, on a cassette recorder on their screen. Side A
+records for up to 22 minutes and stops by itself; they can **Pause**; after a break, they
+press Record for Side B. For each side, an archival recording (the Speaker left, the Scholar
+right, 32-bit float WAV, exactly as recorded) and a record-ready one (both voices centred,
+44.1 kHz 24-bit) are filed in the Speaker's archive, kept as an OAIS-style archive (an OCFL
+object per Season, a version per recording, a PREMIS preservation record, checked daily)
+and copied to at least two more places. A Licensed Sound Professional checks each
+recording's audio report, and a confirming email goes out. The Scholar keeps no copy.
+The Certified Legacy Scholar runs their practice on the website (Speakers, setup codes,
+bookings, credits). Audio only. Everything else is still here, behind
 [feature switches](docs/how-it-works.md#feature-switches), off by default.
 
 ### Sondage in action
