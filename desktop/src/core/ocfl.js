@@ -131,14 +131,16 @@ export function headState(inv) {
 // held with different contents is refused: nothing kept is ever replaced.
 // Returns { version, files: [{ logical, path }] } (path: where each file is on disk),
 // or { version: null } if every file was already there.
-export async function addVersion(root, id, files, { message, user, created = new Date().toISOString() } = {}) {
+// replace: a logical file whose contents may change in this version (the LSP's latest
+// word on a recording). Earlier versions keep what it said before.
+export async function addVersion(root, id, files, { message, user, created = new Date().toISOString(), replace = false } = {}) {
   const { dir, inv: before } = await openObject(root, id);
   const held = headState(before);
   const fresh = [];
   for (const f of files) {
     const was = held.get(f.logical);
     if (was === f.sha512) continue;
-    if (was) throw new Error(`${path.posix.basename(f.logical)} is already in the archive with different contents. Nothing was overwritten. Please call Sondage.`);
+    if (was && !replace) throw new Error(`${path.posix.basename(f.logical)} is already in the archive with different contents. Nothing was overwritten. Please call Sondage.`);
     fresh.push(f);
   }
   const where = (inv, f) => path.join(dir, ...contentPathFor(inv, f.sha512).split("/"));
@@ -152,6 +154,11 @@ export async function addVersion(root, id, files, { message, user, created = new
   if (fs.existsSync(path.join(dir, v))) await fsp.rm(path.join(dir, v), { recursive: true, force: true });
   const state = before ? structuredClone(before.versions[before.head].state) : {};
   for (const f of fresh) {
+    const was = held.get(f.logical);
+    if (was) {
+      state[was] = state[was].filter((l) => l !== f.logical);
+      if (!state[was].length) delete state[was];
+    }
     if (!inv.manifest[f.sha512]) {
       const contentPath = `${v}/${CONTENT}/${f.logical}`;
       const dest = path.join(dir, ...contentPath.split("/"));
@@ -184,7 +191,9 @@ export async function locate(root, id, logicalDir) {
     if (logical.startsWith(prefix)) files.push({ logical, name: logical.slice(prefix.length), path: path.join(dir, ...contentPathFor(inv, digest).split("/")), sha512: digest });
   }
   if (!files.length) return null;
-  return { dir: path.dirname(files[0].path), files };
+  // The recording's own folder (some files sit in a subfolder such as raw/).
+  const top = files.find((f) => !f.name.includes("/")) || files[0];
+  return { dir: path.dirname(top.path), files };
 }
 
 // Checks an object: the inventory against its sidecar, every file against its SHA-512,

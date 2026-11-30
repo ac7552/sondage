@@ -25,6 +25,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { wavHeader } from "./wav.js";
+import { SincResampler } from "./resample.js";
 import { readInventory, addVersion, headState, verifyObject, locate } from "./ocfl.js";
 
 // ---------------------------------------------------------------- names
@@ -50,29 +51,49 @@ export const sideLetter = (side) => {
   return String.fromCharCode(96 + n); // 1 → a, 2 → b
 };
 
-// {season-key}_{record-type}-{nn}_{role}_{date}.{ext}
-export function sittingNames({ seasonKey, sitting, date }) {
-  if (!SEASON_KEY.test(seasonKey || "")) {
-    throw new Error("The Season isn't set up yet (the Senior Fellow's names and Convocation year). Please call Sondage.");
+// The kinds of recording (every one 44 minutes, 22 a side, the same to accession).
+// A Season's six episodes are named for the Six Frames.
+export const FRAMES = ["habitus", "formation", "vocation", "avocation", "kinship", "contemplation"];
+export const TYPES = { voice_capsule: "Voice Capsule", season_episode: "Season episode", private_addendum: "Private addendum" };
+
+// The recording's label in its file names and folder: voice-capsule-01, formation,
+// addendum-03. (Stephen: a Season episode is named for its frame; the numbering of
+// Voice Capsules and addenda is our recommendation.)
+export function recordingLabel({ type, number = 1, episode }) {
+  if (type === "season_episode") {
+    if (!FRAMES.includes(episode)) throw new Error(`Not one of the Six Frames: ${episode}`);
+    return episode;
   }
-  const nn = pad2(sitting);
+  if (type === "private_addendum") return `addendum-${pad2(number)}`;
+  if (type === "voice_capsule" || !type) return `voice-capsule-${pad2(number)}`;
+  throw new Error(`Not a kind of recording: ${type}`);
+}
+
+// {season-key}_{label}_{what}_{date}.{ext}, lowercase, hyphens and underscores.
+// Each side is kept twice: the archival file (AIP: raw, one voice per channel) in raw/,
+// and the record-ready file (DIP: both voices centred, 44.1 kHz) that everyone works
+// from. ("archival" and "record-ready" are our recommendation; Stephen will settle the
+// words once he knows what the vendors need.)
+export function sittingNames({ seasonKey, label, sitting, date }) {
+  if (!SEASON_KEY.test(seasonKey || "")) {
+    throw new Error("The Season isn't set up yet (the Speaker's names and Convocation year). Please call your Scholar.");
+  }
+  const lab = label || recordingLabel({ type: "voice_capsule", number: sitting || 1 });
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(lab)) throw new Error(`Not a recording label: ${lab}`);
   const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : localDate(date);
-  const base = `${seasonKey}_sitting-${nn}`;
+  const base = `${seasonKey}_${lab}`;
   return {
-    // The Season's archive is an OCFL object; each Sitting is filed as a new version
+    // The Season's archive is an OCFL object; each recording is filed as a new version
     // under this logical folder (on disk: sondage-archive/{season}/v{n}/content/...).
     storage: "sondage-archive",
     object: seasonKey,
-    logical: `03-sittings/sitting-${nn}`,
+    label: lab,
+    logical: `03-sittings/${lab}`,
     record: `${base}_sitting-record_${day}.json`,
     premis: `${base}_premis_${day}.xml`,
-    master: (side) => `${base}_master-side-${sideLetter(side)}_${day}.wav`,
-    // who: "senior-fellow" or "scholar". A side recorded in two goes (a dropped call,
-    // a restart) has two video files: -side-a, then -side-a-2.
-    video: (side, who, part = 1) => {
-      if (!["senior-fellow", "scholar"].includes(who)) throw new Error(`Not a person: ${who}`);
-      return `${base}_video-${who}-side-${sideLetter(side)}${part > 1 ? `-${part}` : ""}_${day}.webm`;
-    },
+    lsp: `${base}_lsp-confirmation_${day}.json`,
+    archival: (side) => `raw/${base}_archival-side-${sideLetter(side)}_${day}.wav`,
+    recordReady: (side) => `${base}_record-ready-side-${sideLetter(side)}_${day}.wav`,
   };
 }
 
@@ -109,39 +130,6 @@ class TrackReader {
       out.set(this.pending.subarray(0, take), filled);
       this.pending = this.pending.subarray(take);
       filled += take;
-    }
-    return out;
-  }
-}
-
-// Only used if the two computers recorded at different rates (normally both are
-// 48,000 Hz). Linear interpolation of the Scholar's track to the Senior Fellow's
-// rate; the Senior Fellow's own track is never altered. The record says so.
-class LinearResampler {
-  constructor(reader, fromRate, toRate) {
-    this.reader = reader;
-    this.step = fromRate / toRate;
-    this.pos = 0; // position in the source, relative to buf[0]
-    this.buf = new Float32Array(0);
-  }
-
-  async read(n) {
-    const out = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const need = Math.floor(this.pos) + 2;
-      if (need > this.buf.length) {
-        const keep = this.buf.subarray(Math.floor(this.pos));
-        const more = await this.reader.read(Math.max(4096, need - this.buf.length));
-        const merged = new Float32Array(keep.length + more.length);
-        merged.set(keep);
-        merged.set(more, keep.length);
-        this.pos -= Math.floor(this.pos);
-        this.buf = merged;
-      }
-      const j = Math.floor(this.pos);
-      const f = this.pos - j;
-      out[i] = this.buf[j] * (1 - f) + this.buf[j + 1] * f;
-      this.pos += this.step;
     }
     return out;
   }
@@ -200,7 +188,8 @@ export async function joinChunks(files, outFile) {
 
 // Writes the two-channel master to `outFile` and returns its facts.
 // chunkFile(track, chunk) gives the staged file for a chunk.
-export async function writeMaster({ fellowTracks, scholarTracks, chunkFile, outFile }) {
+// mono: a recording the Speaker made alone (a private addendum) has one channel.
+export async function writeMaster({ fellowTracks, scholarTracks, chunkFile, outFile, mono = false }) {
   if (!fellowTracks.length) throw new Error("Nothing was recorded on this computer.");
   const rate = fellowTracks[0].info.sampleRate;
   if (fellowTracks.some((t) => t.info.sampleRate !== rate)) throw new Error("The Senior Fellow's recording changed sample rate part-way through.");
@@ -215,23 +204,27 @@ export async function writeMaster({ fellowTracks, scholarTracks, chunkFile, outF
 
   const left = new TrackReader(files(fellowTracks));
   const rightRaw = new TrackReader(files(scholarTracks));
-  const right = scholarRate === rate ? rightRaw : new LinearResampler(rightRaw, scholarRate, rate);
+  const right = scholarRate === rate ? rightRaw : new SincResampler(rightRaw, scholarRate, rate);
 
   const hash = crypto.createHash("sha512");
   const tmp = `${outFile}.partial`;
   const fh = await fsp.open(tmp, "w");
   try {
-    const header = wavHeader({ sampleRate: rate, channels: 2, dataBytes: total * 8 });
+    const channels = mono ? 1 : 2;
+    const header = wavHeader({ sampleRate: rate, channels, dataBytes: total * 4 * channels });
     hash.update(header);
     await fh.write(header);
     const BLOCK = 48000; // about a second at a time
     for (let done = 0; done < total; done += BLOCK) {
       const n = Math.min(BLOCK, total - done);
-      const [l, r] = await Promise.all([left.read(n), right.read(n)]);
-      const frame = new Float32Array(n * 2);
-      for (let i = 0; i < n; i++) {
-        frame[2 * i] = l[i];
-        frame[2 * i + 1] = r[i];
+      const [l, r] = await Promise.all([left.read(n), mono ? null : right.read(n)]);
+      let frame = l;
+      if (!mono) {
+        frame = new Float32Array(n * 2);
+        for (let i = 0; i < n; i++) {
+          frame[2 * i] = l[i];
+          frame[2 * i + 1] = r[i];
+        }
       }
       const bytes = Buffer.from(frame.buffer);
       hash.update(bytes);
@@ -249,6 +242,7 @@ export async function writeMaster({ fellowTracks, scholarTracks, chunkFile, outF
     durationSeconds: +(total / rate).toFixed(3),
     scholarResampledFrom: scholarRate === rate ? null : scholarRate,
     hasScholar: scholarTracks.length > 0,
+    channels: mono ? 1 : 2,
   };
 }
 
@@ -262,44 +256,58 @@ export async function sha512File(file) {
 
 const SIDE_NAMES = ["", "Side A", "Side B", "Side C", "Side D"];
 const audioFacts = (master) => ({
-  format: "WAV, 32-bit float, uncompressed",
+  format: `WAV, 32-bit float, uncompressed, ${master.channels === 1 ? "one channel" : "two channels"}`,
   sample_rate: master.sampleRate,
-  ...(master.scholarResampledFrom ? { note: `The Scholar's channel was converted from ${master.scholarResampledFrom} Hz to match; the Senior Fellow's channel is unaltered.` } : {}),
+  ...(master.scholarResampledFrom ? { note: `The Scholar's channel was converted from ${master.scholarResampledFrom} Hz to match; the Speaker's channel is unaltered.` } : {}),
 });
 
-// Stephen's Sitting record: start and end times, durations, SHA-512 of every file.
-// It also says which channel is which, so a reader decades from now knows whose
-// voice is on the left.
-// sides: [{ side, startedAt, endedAt, masterName, master, videos: [{ name, who, sha512, bytes, mimeType, source }] }]
-export function sittingRecord({ seasonKey, sitting, startedAt, endedAt, sides, sideMinutes }) {
+export const ENDED = {
+  completed: "Both sides were recorded.",
+  paused_too_long: "Recording was paused for more than ten minutes, so the cassette was ended there. It is kept as an unfinished cassette.",
+  ended_early: "The Speaker ended the cassette before the time ran out.",
+};
+
+// The record of one recording: what it is, start and end times, durations and the
+// SHA-512 of every file. It says which channel is which, so a reader decades from now
+// knows whose voice is on the left.
+// sides: [{ side, startedAt, endedAt, archivalName, master, readyName, ready }]
+export function sittingRecord({ seasonKey, label, type = "voice_capsule", episode = null, number = null, startedAt, endedAt, sides, sideMinutes, endedReason = "completed", solo = false }) {
   const hasScholar = sides.some((s) => s.master.hasScholar);
   return {
     season_key: seasonKey,
-    sitting: Number(sitting),
+    recording: label,
+    type: TYPES[type] || type,
+    ...(episode ? { episode } : {}),
+    ...(number ? { number: Number(number) } : {}),
     started_at: new Date(startedAt).toISOString(),
     ended_at: new Date(endedAt).toISOString(),
     duration_seconds: +sides.reduce((n, s) => n + s.master.durationSeconds, 0).toFixed(3),
-    format: `${sides.length === 1 ? "One side" : `${sides.length} sides`}${sideMinutes ? ` of up to ${sideMinutes} minutes` : ""}, with a pause between, like a cassette`,
-    channels: {
-      "1 (left)": "Senior Fellow",
-      "2 (right)": hasScholar ? "Certified Legacy Scholar" : "Certified Legacy Scholar (nothing was received)",
-    },
+    format: `${sides.length === 1 ? "One side" : `${sides.length} sides`}${sideMinutes ? ` of up to ${sideMinutes} minutes` : ""}, like a cassette`,
+    ended: { reason: endedReason, what_happened: ENDED[endedReason] || endedReason, unfinished: endedReason === "paused_too_long" },
+    channels: solo
+      ? { "1": "Speaker (recorded alone; no Scholar on this recording)" }
+      : { "1 (left)": "Speaker", "2 (right)": hasScholar ? "Certified Legacy Scholar" : "Certified Legacy Scholar (nothing was received)" },
     sides: sides.map((s) => ({
       side: SIDE_NAMES[s.side] || `Side ${s.side}`,
-      master_file: s.masterName,
       started_at: s.startedAt ? new Date(s.startedAt).toISOString() : null,
       ended_at: s.endedAt ? new Date(s.endedAt).toISOString() : null,
       duration_seconds: s.master.durationSeconds,
-      sha512: s.master.sha512,
-      audio: audioFacts(s.master),
-      video: (s.videos || []).map((v) => ({
-        file: v.name,
-        who: v.who === "senior-fellow" ? "Senior Fellow" : "Certified Legacy Scholar",
-        how: v.source === "call" ? "As seen on the Senior Fellow's screen during the call (compressed by the call)" : "Recorded from the camera on this computer (compressed)",
-        format: v.mimeType || "video/webm",
-        bytes: v.bytes,
-        sha512: v.sha512,
-      })),
+      archival: {
+        file: s.archivalName,
+        what: "Exactly as recorded: each voice on its own channel, nothing processed. Keep forever; never send.",
+        sha512: s.master.sha512,
+        audio: audioFacts(s.master),
+      },
+      ...(s.ready ? {
+        record_ready: {
+          file: s.readyName,
+          what: `Both voices centred, raised so the loudest moment is -1 dBFS, converted to ${s.ready.sampleRate} Hz 24-bit. Everyone works from this one.`,
+          sha512: s.ready.sha512,
+          sample_rate: s.ready.sampleRate,
+          bits: 24,
+          gain_db: s.ready.gainDb,
+        },
+      } : {}),
     })),
   };
 }
@@ -342,7 +350,7 @@ export async function fileSitting({ root, names, files, record, premisFor, about
     }
     filedIn = before.head;
   } else {
-    const r = await addVersion(storage, names.object, entries, { message: `Sitting ${names.logical.split("-").pop()} filed`, user: { name: "Sondage desktop app" } });
+    const r = await addVersion(storage, names.object, entries, { message: `${names.label} filed`, user: { name: "Sondage desktop app" } });
     filedIn = r.version;
   }
   const check = await verifyObject(path.join(storage, names.object));
@@ -353,3 +361,24 @@ export async function fileSitting({ root, names, files, record, premisFor, about
 }
 
 export const ABOUT = "00-about-this-archive/about-this-archive.txt";
+
+// Files the LSP's confirmation of a recording as a new version beside it. confirmation:
+// { status: "confirmed" | "needs_attention", lsp: { name, certification_number }, note, at }
+export async function fileConfirmation({ root, names, confirmation, stageDir }) {
+  const storage = path.join(root, names.storage);
+  const found = await locate(storage, names.object, names.logical);
+  if (!found) throw new Error(`The recording ${names.label} isn't in this archive.`);
+  const logical = `${names.logical}/${names.lsp}`;
+  const text = JSON.stringify({ recording: names.label, ...confirmation }, null, 2) + "\n";
+  const sha = crypto.createHash("sha512").update(text).digest("hex");
+  const held = headState(await readInventory(path.join(storage, names.object)));
+  if (held.get(logical) === sha) return { version: null, already: true };
+  await fsp.mkdir(stageDir, { recursive: true });
+  const tmp = path.join(stageDir, names.lsp);
+  await fsp.writeFile(tmp, text);
+  const r = await addVersion(storage, names.object, [{ src: tmp, logical, sha512: sha }], { replace: true, message: `${names.label}: LSP ${confirmation.status === "confirmed" ? "confirmed" : "asked for attention"}`, user: { name: confirmation.lsp?.name || "Licensed Sound Professional" } });
+  await fsp.rm(tmp, { force: true });
+  const check = await verifyObject(path.join(storage, names.object));
+  if (!check.ok) throw new Error(`The archive didn't check out after filing: ${check.problems[0]}`);
+  return { version: r.version };
+}

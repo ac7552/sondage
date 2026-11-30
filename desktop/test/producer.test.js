@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { pressMix, buildOrderPackage } from "../src/core/producer.js";
+import { pressMix, buildOrderPackage, READY_RATE } from "../src/core/producer.js";
+import { SincResampler } from "../src/core/resample.js";
 import { writeMaster, sittingRecord, sittingNames, sha512File } from "../src/core/sitting.js";
 import { Dropbox } from "../src/core/dropbox.js";
 
@@ -25,7 +26,7 @@ test("the press mix centres both voices and levels the loudest moment to -1 dBFS
   const right = Array.from({ length: n }, (_, i) => (i >= n / 2 ? 0.05 * Math.sin(i / 5) : 0));
   const { file } = await master(dir, "m.wav", left, right);
   const out = path.join(dir, "press.wav");
-  const r = await pressMix(file, out);
+  const r = await pressMix(file, out, { toRate: 48000 });
   const buf = await fsp.readFile(out);
   assert.equal(buf.readUInt16LE(20), 1); // PCM
   assert.equal(buf.readUInt16LE(34), 24);
@@ -42,35 +43,70 @@ test("the press mix centres both voices and levels the loudest moment to -1 dBFS
   assert.ok(r.gainDb > 18.9 && r.gainDb < 20.1, `gain ${r.gainDb}`); // 0.1 → -1 dBFS is about +19 dB
   // Silence is never lifted by more than 24 dB.
   const quiet = await master(dir, "q.wav", Array(100).fill(0.00001), Array(100).fill(0));
-  assert.equal((await pressMix(quiet.file, path.join(dir, "q-press.wav"))).gainDb, 24);
+  assert.equal((await pressMix(quiet.file, path.join(dir, "q-press.wav"), { toRate: 48000 })).gainDb, 24);
 });
 
-test("an order's folder holds press files and the order sheet; a changed master stops it", async () => {
+test("the record-ready file is 44.1 kHz by default, the same length, and the tone survives", async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "press-"));
+  const n = 48000; // one second
+  const tone = Array.from({ length: n }, (_, i) => 0.2 * Math.sin((2 * Math.PI * 1000 * i) / 48000));
+  const { file } = await master(dir, "t.wav", tone, Array(n).fill(0));
+  const r = await pressMix(file, path.join(dir, "t-ready.wav"));
+  assert.equal(r.sampleRate, READY_RATE);
+  assert.equal(r.durationSeconds, 1);
+  const buf = await fsp.readFile(path.join(dir, "t-ready.wav"));
+  assert.equal(buf.readUInt32LE(24), 44100);
+  assert.equal(buf.readUInt32LE(40), 44100 * 6);
+  // The tone's peak sits at -1 dBFS after conversion.
+  let peak = 0;
+  for (let k = 1000; k < 43000; k++) peak = Math.max(peak, Math.abs(buf.readIntLE(44 + k * 6, 3)));
+  assert.ok(Math.abs(20 * Math.log10(peak / 8388607) + 1) < 0.05);
+});
+
+test("the resampler keeps a tone below the new Nyquist and removes one above it", async () => {
+  const run = async (hz) => {
+    let i = 0;
+    const src = { read: async (n) => Float32Array.from({ length: n }, () => Math.sin((2 * Math.PI * hz * i++) / 48000)) };
+    const rs = new SincResampler(src, 48000, 44100);
+    await rs.read(2000); // settle
+    const v = await rs.read(4410);
+    return Math.sqrt(v.reduce((a, x) => a + x * x, 0) / v.length);
+  };
+  const keep = await run(1000), cut = await run(23000);
+  assert.ok(Math.abs(keep - Math.SQRT1_2) < 0.01, `1 kHz rms ${keep}`);
+  assert.ok(cut < 0.01, `23 kHz should be gone, rms ${cut}`);
+});
+
+test("an order's folder holds the record-ready files and the order sheet; a changed file stops it", async () => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "order-"));
-  const names = sittingNames({ seasonKey: "2027-ruiz-eleanor", sitting: 3, date: "2027-02-02" });
+  const names = sittingNames({ seasonKey: "2027-ruiz-eleanor", label: "formation", date: "2027-02-02" });
+  await fsp.mkdir(path.join(dir, "raw"));
   const sides = [];
   for (const side of [1, 2]) {
-    const { m } = await master(dir, names.master(side), Array(480).fill(0.2), Array(480).fill(-0.1));
-    sides.push({ side, masterName: names.master(side), master: m, videos: [] });
+    const { file, m } = await master(dir, names.archival(side), Array(480).fill(0.2), Array(480).fill(-0.1));
+    const ready = await pressMix(file, path.join(dir, names.recordReady(side)));
+    sides.push({ side, archivalName: names.archival(side), master: m, readyName: names.recordReady(side), ready });
   }
-  const record = sittingRecord({ seasonKey: "2027-ruiz-eleanor", sitting: 3, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:50:00Z", sides });
+  const record = sittingRecord({ seasonKey: "2027-ruiz-eleanor", label: "formation", type: "season_episode", episode: "formation", startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:50:00Z", sides });
   await fsp.writeFile(path.join(dir, names.record), JSON.stringify(record));
 
-  const pkg = await buildOrderPackage({ sittingDir: dir, order: { id: 1042, format: "vinyl", copies: 2, producer: "Northside Pressing" } });
+  const out = path.join(dir, "out");
+  const pkg = await buildOrderPackage({ sittingDir: dir, outRoot: out, order: { id: 1042, format: "vinyl", copies: 2, producer: "Northside Pressing" } });
   assert.equal(pkg.folderName, "for-producer-order-1042");
   assert.deepEqual(pkg.files.map((f) => f.name), [
-    "2027-ruiz-eleanor_sitting-03_press-side-a_2027-02-02.wav",
-    "2027-ruiz-eleanor_sitting-03_press-side-b_2027-02-02.wav",
-    "2027-ruiz-eleanor_sitting-03_order-1042_2027-02-02.json",
+    "2027-ruiz-eleanor_formation_record-ready-side-a_2027-02-02.wav",
+    "2027-ruiz-eleanor_formation_record-ready-side-b_2027-02-02.wav",
+    "2027-ruiz-eleanor_formation_order-1042_2027-02-02.json",
   ]);
   assert.equal(pkg.sheet.format, "Vinyl record");
   assert.equal(pkg.sheet.files.length, 2);
   for (const f of pkg.files) assert.equal(f.sha512, await sha512File(f.local));
+  assert.ok(!(await fsp.readdir(pkg.dir)).some((f) => /archival/.test(f)), "the archival files are never in a vendor's folder");
 
-  await assert.rejects(buildOrderPackage({ sittingDir: dir, order: { id: 1, format: "8-track" } }), /Not a format/);
-  // A master that changed since it was recorded is never sent.
-  await fsp.appendFile(path.join(dir, names.master(2)), "x");
-  await assert.rejects(buildOrderPackage({ sittingDir: dir, order: { id: 1043, format: "cassette" } }), /has changed since it was recorded/);
+  await assert.rejects(buildOrderPackage({ sittingDir: dir, outRoot: out, order: { id: 1, format: "vhs" } }), /Not something/);
+  // A file that changed since it was filed is never sent.
+  await fsp.appendFile(path.join(dir, names.recordReady(2)), "x");
+  await assert.rejects(buildOrderPackage({ sittingDir: dir, outRoot: out, order: { id: 1043, format: "cassette" } }), /has changed since it was filed/);
 });
 
 test("Dropbox: one folder shared view-only, an existing link reused, and taken down", async () => {

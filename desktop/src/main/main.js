@@ -16,9 +16,11 @@ import { Decrypter, generateX25519Identity, identityToRecipient } from "age-encr
 import os from "node:os";
 import { openAndVerify, readReceipt, checkAgainstReceipt, expectedFromReceipt } from "../core/verify.js";
 import { certificateHtml } from "../core/certificate.js";
-import { sittingNames, groupSides, joinChunks, writeMaster, sittingRecord, fileSitting } from "../core/sitting.js";
+import { sittingNames, recordingLabel, groupSides, writeMaster, sittingRecord, fileSitting, fileConfirmation } from "../core/sitting.js";
+import { audioReport } from "../core/report.js";
+import { mirrorObject } from "../core/mirror.js";
 import { detectSyncFolders, syncedBy as syncedFolder } from "../core/syncfolders.js";
-import { buildOrderPackage } from "../core/producer.js";
+import { buildOrderPackage, pressMix } from "../core/producer.js";
 import { premisXml, aboutText } from "../core/premis.js";
 import { locate, verifyObject, listObjects } from "../core/ocfl.js";
 import { Dropbox, startAuthorization, exchangeCode, REDIRECT_PORT, sittingsThatFit, VIDEO_MBPS } from "../core/dropbox.js";
@@ -153,6 +155,14 @@ handle("auth:signIn", async ({ serverUrl, email, password }) => {
   if (serverUrl) store.writeConfig({ serverUrl: serverUrl.replace(/\/+$/, "") });
   const data = await api("POST", "/api/v1/session", { email, password, client: `Sondage desktop ${app.getVersion()}` });
   if (!["fellow", "heir"].includes(data.user.role)) throw new Error("The desktop app is for the Fellow. Historians and admins use the web app.");
+  store.writeSecret("auth", { token: data.token, user: data.user });
+  return data.user;
+});
+// A Speaker signs in with the one-time setup code their CLS gives them (no password to
+// remember). Helpers and staff still use email and password.
+handle("auth:pair", async ({ serverUrl, code }) => {
+  if (serverUrl) store.writeConfig({ serverUrl: serverUrl.replace(/\/+$/, "") });
+  const data = await api("POST", "/api/v1/pair", { code: String(code || "").replace(/[^0-9a-z]/gi, "").toUpperCase(), client: `Sondage desktop ${app.getVersion()} on ${os.hostname()}` });
   store.writeSecret("auth", { token: data.token, user: data.user });
   return data.user;
 });
@@ -435,72 +445,112 @@ handle("rec:seal", async ({ sessionId, historianSignature, historianPublicKey })
   return result;
 });
 
-// ---------------------------------------------------------------- a Sitting, first version
+// ---------------------------------------------------------------- a recording, first version
 //
-// When a Sitting ends: for each side, build the two-channel master and join each
-// camera's video; file them with one Sitting record in the Senior Fellow's chosen
-// folder (Stephen's names and folders). If that folder is synced by Google Drive or
-// Dropbox, their own app copies it to the cloud. Then queue the confirmation email
-// (and the Dropbox upload, if Dropbox is connected directly). Both are retried.
+// When a recording ends (the Speaker's cassette is full, or they paused too long): for
+// each side, build the archival file (raw, one voice per channel) and the record-ready
+// file (both voices centred, 44.1 kHz 24-bit); file them as a new version of the
+// Speaker's archive with the recording's record and its preservation record. Then copy
+// the archive to every other destination, send the audio report for the LSP, and queue
+// the confirmation email. Each step is reported to the window as it happens.
+
+const deliverProgress = (msg) => BrowserWindow.getAllWindows()[0]?.webContents.send("deliver:progress", msg);
 
 // sides: [{ side, startedAt, endedAt }] from the room, for the times in the record.
-handle("rec:deliver", async ({ sessionId, seasonKey, sitting, startedAt, endedAt, interviewId, sides: times = [], sideMinutes, people = {} }) => {
+handle("rec:deliver", async ({ sessionId, seasonKey, type = "voice_capsule", number = 1, episode = null, sitting, startedAt, endedAt, interviewId, sides: times = [], sideMinutes, people = {}, endedReason = "completed", solo = false }) => {
   const s = await rec(String(sessionId));
-  const names = sittingNames({ seasonKey, sitting, date: startedAt });
+  const label = recordingLabel({ type, number: number || sitting || 1, episode });
+  const names = sittingNames({ seasonKey, label, date: startedAt });
   const groups = groupSides(s.state.tracks).filter((g) => g.fellowAudio.length);
   if (!groups.length) throw new Error("Nothing was recorded on this computer.");
+  deliverProgress({ step: "arrived", sides: groups.length, scholar: groups.some((g) => g.scholarAudio.length) });
   const chunkFile = (t, c) => s.chunkPath(t.id, c.index);
   const files = [];
   const sides = [];
   for (const g of groups) {
-    const masterName = names.master(g.side);
-    const masterTmp = path.join(s.dir, masterName);
-    const master = await writeMaster({ fellowTracks: g.fellowAudio, scholarTracks: g.scholarAudio, chunkFile, outFile: masterTmp });
-    files.push({ src: masterTmp, name: masterName, sha512: master.sha512, bytes: (await fsp.stat(masterTmp)).size, side: g.side, what: `Side ${String.fromCharCode(64 + g.side)} master: channel 1 (left) the Senior Fellow, channel 2 (right) the Scholar` });
-    const videos = [];
-    for (const [who, tracks] of [["senior-fellow", g.fellowVideo], ["scholar", g.scholarVideo]]) {
-      let part = 0;
-      for (const t of tracks) {
-        const name = names.video(g.side, who, ++part);
-        const tmp = path.join(s.dir, name);
-        const joined = await joinChunks(t.chunks.map((c) => chunkFile(t, c)), tmp);
-        files.push({ src: tmp, name, sha512: joined.sha512, bytes: joined.bytes, side: g.side, what: `${who === "senior-fellow" ? "The Senior Fellow's" : "The Scholar's"} camera, Side ${String.fromCharCode(64 + g.side)}${t.info?.source === "call" ? ", as seen during the call" : ""}` });
-        videos.push({ name, who, ...joined, mimeType: (t.info?.mimeType || "video/webm").split(";")[0], source: t.info?.source });
-      }
-    }
+    const L = String.fromCharCode(64 + g.side);
+    deliverProgress({ step: "saving", side: L });
+    const archivalName = names.archival(g.side);
+    const archivalTmp = path.join(s.dir, path.basename(archivalName));
+    const master = await writeMaster({ fellowTracks: g.fellowAudio, scholarTracks: solo ? [] : g.scholarAudio, chunkFile, outFile: archivalTmp, mono: solo });
+    files.push({ src: archivalTmp, name: archivalName, sha512: master.sha512, bytes: (await fsp.stat(archivalTmp)).size, side: g.side, kind: "archival", what: solo ? `Side ${L}, archival: the Speaker alone, exactly as recorded` : `Side ${L}, archival: channel 1 (left) the Speaker, channel 2 (right) the Scholar, exactly as recorded` });
+    const readyName = names.recordReady(g.side);
+    const readyTmp = path.join(s.dir, readyName);
+    const ready = await pressMix(archivalTmp, readyTmp);
+    files.push({ src: readyTmp, name: readyName, sha512: ready.sha512, bytes: ready.bytes, side: g.side, kind: "record-ready", what: `Side ${L}, record-ready: both voices centred, ${ready.sampleRate} Hz 24-bit, loudest moment at -1 dBFS` });
     const when = times.find((x) => Number(x.side) === g.side) || {};
-    sides.push({ side: g.side, startedAt: when.startedAt, endedAt: when.endedAt, masterName, master, videos });
+    sides.push({ side: g.side, startedAt: when.startedAt, endedAt: when.endedAt, archivalName, master, readyName, ready, tracks: [...g.fellowAudio, ...(solo ? [] : g.scholarAudio)] });
   }
-  const record = sittingRecord({ seasonKey, sitting, startedAt, endedAt, sides, sideMinutes });
+  const record = sittingRecord({ seasonKey, label, type, episode, number: type === "season_episode" ? null : number, startedAt, endedAt, sides, sideMinutes, endedReason, solo });
   const root = store.config().archiveDir;
-  // Filed as a new version of the Senior Fellow's archive (OCFL), with its preservation
+  // Filed as a new version of the Speaker's archive (OCFL), with its preservation
   // record (PREMIS) and, the first time, the guide to reading the archive.
   const filedAt = new Date().toISOString();
+  deliverProgress({ step: "filing" });
   const placed = await fileSitting({
     root, names, files, record, stageDir: s.dir, about: aboutText({ seasonKey }),
     premisFor: ({ version }) => premisXml({
-      sitting: { seasonKey, sitting, startedAt, endedAt, sides: times },
-      files: [...files.map((f) => ({ ...f, logical: `${names.logical}/${f.name}` })), { logical: `${names.logical}/${names.record}`, name: names.record, what: "The Sitting record" }],
+      sitting: { seasonKey, sitting: label, startedAt, endedAt, sides: times },
+      files: [...files.map((f) => ({ ...f, logical: `${names.logical}/${f.name}` })), { logical: `${names.logical}/${names.record}`, name: names.record, what: "The recording's record" }],
       people, tracks: Object.values(s.state.tracks), filedAt, version,
       software: { app: "Sondage desktop app", version: app.getVersion(), electron: process.versions.electron, os: `${process.platform} ${process.arch}` },
     }),
   });
+  // The evidence a Licensed Sound Professional reviews.
+  deliverProgress({ step: "report" });
+  const report = await audioReport({ label, solo, sides: sides.map((x) => ({ side: `Side ${String.fromCharCode(64 + x.side)}`, file: placed.files[x.archivalName], tracks: x.tracks })) });
   // The filed copies are verified, so the staged pieces can go.
   await fsp.rm(s.dir, { recursive: true, force: true });
   sessions.delete(String(sessionId));
 
+  // A copy at every other destination the Speaker set up.
+  const copies = await mirrorAll(root, names);
   queue([
     ...(store.readSecret("dropbox") ? await archiveUploads(root, names) : []),
-    ...(interviewId ? [{ kind: "email", interviewId, started_at: new Date(startedAt).toISOString(), ended_at: new Date(endedAt).toISOString() }] : []),
+    ...(interviewId ? [{ kind: "report", interviewId, report, label: "report" }] : []),
+    ...(interviewId ? [{ kind: "email", interviewId, started_at: new Date(startedAt).toISOString(), ended_at: new Date(endedAt).toISOString(), ended_reason: endedReason }] : []),
   ]);
   const durationSeconds = record.duration_seconds;
-  const firstMaster = placed.files[sides[0].masterName];
-  store.writeConfig({ lastSitting: { dir: placed.dir, master: firstMaster, record: placed.record, durationSeconds, sides: sides.length, at: new Date().toISOString() } });
+  store.writeConfig({ lastSitting: { dir: placed.dir, label, master: placed.files[sides[0].readyName], record: placed.record, durationSeconds, sides: sides.length, endedReason, at: new Date().toISOString() } });
   return {
-    dir: placed.dir, record: placed.record, files: Object.keys(placed.files), durationSeconds, version: placed.version,
-    sides: sides.map((x) => ({ side: x.side, master: x.masterName, sha512: x.master.sha512, durationSeconds: x.master.durationSeconds, videos: x.videos.map((v) => v.name) })),
-    sync: syncedBy(root),
+    dir: placed.dir, record: placed.record, files: Object.keys(placed.files), durationSeconds, version: placed.version, label, report: { verdict: report.verdict },
+    sides: sides.map((x) => ({ side: x.side, archival: x.archivalName, recordReady: x.readyName, sha512: x.master.sha512, durationSeconds: x.master.durationSeconds })),
+    sync: syncedBy(root), copies,
   };
+});
+
+// ---------------------------------------------------------------- more than one copy
+//
+// Our recommendation: at least three places hold the archive (this computer's folder,
+// plus at least two more: a cloud-synced folder, an external drive, Dropbox). The first
+// is where it's filed; the rest are exact copies, made right after each recording. A
+// destination that isn't reachable (a drive unplugged) is retried at the next recording
+// and shows on the Recording destination page.
+async function mirrorAll(root, names) {
+  const out = [];
+  for (const dest of store.config().mirrors || []) {
+    deliverProgress({ step: "copy", to: dest.label || dest.path });
+    try {
+      const r = await mirrorObject({ from: path.join(root, names.storage), to: path.join(dest.path, names.storage), id: names.object });
+      out.push({ ...dest, ok: true, copied: r.copied, at: new Date().toISOString() });
+    } catch (err) {
+      out.push({ ...dest, ok: false, error: String(err.message || err), at: new Date().toISOString() });
+    }
+  }
+  store.writeConfig({ mirrorStatus: Object.fromEntries(out.map((d) => [d.path, { ok: d.ok, at: d.at, error: d.error || null }])) });
+  return out;
+}
+
+// The LSP has confirmed a recording (or asked for attention): their confirmation is filed
+// in the archive as a new version beside the recording, never changing what's there.
+handle("lsp:file", async ({ seasonKey, type, number, episode, startedAt, confirmation }) => {
+  const label = recordingLabel({ type, number, episode });
+  const names = sittingNames({ seasonKey, label, date: startedAt });
+  const root = store.config().archiveDir;
+  const r = await fileConfirmation({ root, names, confirmation, stageDir: app.getPath("temp") });
+  await mirrorAll(root, names);
+  if (store.readSecret("dropbox")) queue(await archiveUploads(root, names));
+  return r;
 });
 
 // The cloud copy of the archive mirrors it: the new version's files first, then the
@@ -563,8 +613,35 @@ function syncedBy(dir) {
   return f ? { kind: f.kind, label: f.label, path: f.path } : null;
 }
 handle("folder:status", () => {
-  const { archiveDir } = store.config();
-  return { archiveDir, synced: syncedBy(archiveDir), options: syncFolders(), chosen: !!store.config().folderChosen };
+  const { archiveDir, mirrors = [], mirrorStatus = {} } = store.config();
+  return {
+    archiveDir, synced: syncedBy(archiveDir), options: syncFolders(), chosen: !!store.config().folderChosen,
+    mirrors: mirrors.map((m) => ({ ...m, reachable: fs.existsSync(m.path), synced: syncedBy(m.path), last: mirrorStatus[m.path] || null })),
+    dropbox: !!store.readSecret("dropbox"),
+  };
+});
+// Another place the archive is copied to (a synced folder or an external drive).
+function addMirror(root, label) {
+  const dir = path.basename(root) === "vault" ? root : path.join(root, "vault");
+  if (path.resolve(dir) === path.resolve(store.config().archiveDir || "")) throw new Error("That's where recordings are already filed. Choose a different place.");
+  fs.mkdirSync(dir, { recursive: true });
+  const mirrors = (store.config().mirrors || []).filter((m) => m.path !== dir);
+  mirrors.push({ path: dir, label: label || syncedBy(dir)?.label || path.basename(root) });
+  store.writeConfig({ mirrors });
+  return mirrors;
+}
+handle("folder:addMirror", async ({ root } = {}) => {
+  if (root) {
+    if (!syncFolders().some((f) => f.path === root)) throw new Error("That folder isn't one this computer keeps in step with the cloud.");
+    return addMirror(root);
+  }
+  const pick = await dialog.showOpenDialog({ title: "Choose another place to keep a copy (a drive or a synced folder)", properties: ["openDirectory", "createDirectory"] });
+  if (pick.canceled || !pick.filePaths[0]) return null;
+  return addMirror(pick.filePaths[0]);
+});
+handle("folder:removeMirror", ({ path: p }) => {
+  store.writeConfig({ mirrors: (store.config().mirrors || []).filter((m) => m.path !== p) });
+  return true;
 });
 // Sittings go in a "vault" folder inside the one chosen (Stephen's layout starts there).
 function useFolder(root) {
@@ -598,7 +675,7 @@ handle("storage:status", () => {
   return { provider: "dropbox", available: !!dropboxAppKey(), connected: !!saved, email: saved?.email || null, name: saved?.name || null, pending: (store.config().outbox || []).length };
 });
 // How much room is left in the Senior Fellow's Dropbox, and how many Sittings that is.
-handle("storage:space", async ({ minutes = 60, video = false }) => {
+handle("storage:space", async ({ minutes = 44, video = false } = {}) => {
   const client = dropbox();
   if (!client) return null;
   const s = await client.space();
@@ -654,16 +731,18 @@ handle("storage:disconnect", async () => {
 const orderProgress = (msg) => BrowserWindow.getAllWindows()[0]?.webContents.send("order:progress", msg);
 
 handle("order:send", async ({ order, seasonKey }) => {
-  const names = sittingNames({ seasonKey, sitting: order.sitting, date: new Date() });
+  const label = order.label || recordingLabel({ type: order.type || "voice_capsule", number: order.number || order.sitting || 1, episode: order.episode });
+  const names = sittingNames({ seasonKey, label, date: new Date() });
   const root = store.config().archiveDir;
   const found = await locate(path.join(root, names.storage), names.object, names.logical);
-  if (!found) throw new Error(`Sitting ${String(order.sitting).padStart(2, "0")} isn't on this computer. Please call Sondage.`);
+  if (!found) throw new Error(`The recording ${label} isn't on this computer. Please call Sondage.`);
   // The copy for the producer goes beside the archive, never inside it: a version is
   // never changed once written.
   const sittingDir = found.dir;
   const workDir = path.join(root, "for-producers");
   orderProgress({ step: "make" });
-  const pkg = await buildOrderPackage({ sittingDir, outRoot: workDir, order, onProgress: (p) => orderProgress({ step: "make", ...p }) });
+  const sittingFiles = Object.fromEntries(found.files.map((f) => [f.name, f.path]));
+  const pkg = await buildOrderPackage({ sittingDir, sittingFiles, outRoot: workDir, order, onProgress: (p) => orderProgress({ step: "make", ...p }) });
   const files = pkg.files.map(({ name, sha512, bytes, what }) => ({ name, sha512, bytes, what }));
   const client = dropbox();
   // Without a Dropbox connection, the folder is ready here for a helper to share.
@@ -732,7 +811,9 @@ async function flushOutbox() {
           }
           await client.upload(item.local, item.remote, { overwrite: !!item.overwrite, onProgress: (done, total) => notify({ id: item.id, label: item.label, done, total }) });
         } else if (item.kind === "email") {
-          await api("POST", `/api/v1/interviews/${item.interviewId}/sitting`, { started_at: item.started_at, ended_at: item.ended_at });
+          await api("POST", `/api/v1/interviews/${item.interviewId}/sitting`, { started_at: item.started_at, ended_at: item.ended_at, ended_reason: item.ended_reason });
+        } else if (item.kind === "report") {
+          await api("POST", `/api/v1/interviews/${item.interviewId}/report`, { report: item.report });
         }
         store.writeConfig({ outbox: (store.config().outbox || []).filter((x) => x.id !== item.id) });
         results.push({ id: item.id, kind: item.kind, label: item.label, ok: true });

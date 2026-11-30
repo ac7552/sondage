@@ -115,3 +115,27 @@ test("the preservation record is well-formed PREMIS 3 with fixity, formats, even
   }
   assert.match(aboutText({ seasonKey: "2027-ruiz-eleanor" }), /Channel 1 \(left\): the Senior Fellow/);
 });
+
+test("a copy elsewhere is exact, made inventories last, and only adds what's new", async () => {
+  const { mirrorObject } = await import("../src/core/mirror.js");
+  const { addVersion, verifyObject } = await import("../src/core/ocfl.js");
+  const fspm = (await import("node:fs/promises")).default;
+  const pathm = (await import("node:path")).default;
+  const osm = (await import("node:os")).default;
+  const crypto = (await import("node:crypto")).default;
+  const dir = await fspm.mkdtemp(pathm.join(osm.tmpdir(), "mirror-"));
+  const src = pathm.join(dir, "a/sondage-archive"), dest = pathm.join(dir, "b/sondage-archive");
+  await fspm.mkdir(pathm.join(dir, "b"));
+  const put = async (name, text) => {
+    const f = pathm.join(dir, name);
+    await fspm.writeFile(f, text);
+    return { src: f, logical: `03-sittings/x/${name}`, sha512: crypto.createHash("sha512").update(text).digest("hex") };
+  };
+  await addVersion(src, "2027-a-b", [await put("one.txt", "one")]);
+  assert.equal((await mirrorObject({ from: src, to: dest, id: "2027-a-b" })).copied, 2);
+  await addVersion(src, "2027-a-b", [await put("two.txt", "two")]);
+  const r = await mirrorObject({ from: src, to: dest, id: "2027-a-b" });
+  assert.equal(r.copied, 1); // only v2's new file; nothing from v1 again
+  assert.ok((await verifyObject(pathm.join(dest, "2027-a-b"))).ok);
+  await assert.rejects(mirrorObject({ from: src, to: pathm.join(dir, "unplugged/drive/sondage-archive"), id: "2027-a-b" }), /isn't reachable/);
+});
