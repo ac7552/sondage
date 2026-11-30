@@ -197,7 +197,7 @@ function updateSent() {
   let n = 0;
   for (const t of state.tracks.values()) n += t.chunks.length;
   const pending = state.sender.pendingCount;
-  $("sent").textContent = n === 0 ? "Nothing recorded yet." : `${n} piece${n === 1 ? "" : "s"} recorded · ${pending === 0 ? "`all safely on ${cfg.fellowName.split(" ")[0]}'s computer`" : `${pending} on the way`}`;
+  $("sent").textContent = n === 0 ? "Nothing recorded yet." : `${n} piece${n === 1 ? "" : "s"} recorded · ${pending === 0 ? `all safely on ${cfg.fellowName.split(" ")[0]}'s computer` : `${pending} on the way`}`;
 }
 
 $("join").addEventListener("click", async () => {
