@@ -67,7 +67,7 @@ contextBridge.exposeInMainWorld("sondage", {
     addMirror: (root) => call("folder:addMirror", { root }),
     removeMirror: (p) => call("folder:removeMirror", { path: p }),
   },
-  // A record, cassette or VHS tape: the copy for the producer, shared from Dropbox.
+  // Press Further: the vendor's folder of record-ready files, shared from Dropbox.
   // The Licensed Sound Professional's confirmation, filed in the archive.
   lsp: { file: (args) => call("lsp:file", args) },
   order: {

@@ -7,6 +7,8 @@ class DashboardController < ApplicationController
       render :admin
     when "producer"
       return redirect_to(producer_orders_path)
+    when "lsp"
+      return redirect_to(lsp_reviews_path)
     when "heir"
       @claims = current_user.inheritance_claims.includes(fellow: :user)
       render :heir

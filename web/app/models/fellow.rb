@@ -34,6 +34,8 @@ class Fellow < ApplicationRecord
 
   validates :match_intro, length: { maximum: 1500 }
   validates :convocation_year, numericality: { only_integer: true, in: 2000..2200 }, allow_nil: true
+  validates :addenda_allocated, numericality: { only_integer: true, in: 0..50 }
+  validates :liaison_email, format: { with: URI::MailTo::EMAIL_REGEXP }, allow_blank: true
   validate { errors.add(:historian, "must be a historian") if historian && !historian.historian? }
 
   # What a historian sees before a match: no intake answers, no contact details.
@@ -45,6 +47,12 @@ class Fellow < ApplicationRecord
   end
 
   def deceased? = deceased_at.present?
+
+  # Resounder: the Family Liaison can see the archive folder (the CLS shares it and says so).
+  def liaison = liaison_name.present? ? { name: liaison_name, relationship: liaison_relationship, shared_at: liaison_shared_at&.iso8601 } : nil
+  def addenda = interviews.where(accession_type: "private_addendum").where(cancelled_at: nil)
+  def addenda_left = [ addenda_allocated.to_i - addenda.count, 0 ].max
+  def next_number(type) = interviews.where(accession_type: type).maximum(:number).to_i + 1
   def heirs = safety_contacts.where(heir: true)
 
   def display_name = preferred_name.presence || user.name

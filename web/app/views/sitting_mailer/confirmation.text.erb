@@ -1,15 +1,23 @@
-<%# FIXED TEMPLATE. Placeholder wording until Stephen supplies Sondage's own. %>
+<%# FIXED TEMPLATE. Placeholder wording until Stephen supplies Sondage's own (still pending). %>
 Dear <%= @fellow.display_name %>,
 
-This confirms that Sitting <%= @sitting %> took place.
+This confirms that your recording, <%= @label %>, was made and filed away.
 
 Date: <%= @started_at.strftime("%A, %B %-d, %Y") %>
 Started: <%= @started_at.strftime("%-l:%M %p") %>
 Stopped: <%= @ended_at.strftime("%-l:%M %p") %>
-Who took part: <%= @fellow.display_name %> (Senior Fellow) and <%= @scholar.name %> (Certified Legacy Scholar)
+<% if @meeting.addendum? -%>
+Who took part: <%= @fellow.display_name %> (Speaker), on their own
+<% else -%>
+Who took part: <%= @fellow.display_name %> (Speaker) and <%= @scholar.name %> (Certified Legacy Scholar)
+<% end -%>
+<% if @ended_reason == "paused_too_long" -%>
 
-This was a live conversation between two people. No AI was involved.
+The recording was paused for too long, so the cassette was ended there. It is kept as an unfinished cassette.
+<% end -%>
 
-The recording is held by you alone.
+<% unless @meeting.addendum? %>This was a live conversation between two people. <% end %>No AI was involved.
+
+The recording is held by you alone, in each place on your Recording destination.
 
 Sondage

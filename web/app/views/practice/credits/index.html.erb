@@ -1,0 +1,20 @@
+<% page_title "Credits" %>
+<p class="eyebrow">My practice</p>
+<h1>Recording credits</h1>
+<p class="lede">You have <strong><%= @credits %></strong> credit<%= "s" unless @credits == 1 %>. One credit is one recording (a Voice Capsule, a Season episode, or a private addendum you allow). It's reserved when you book and used when the Speaker first presses Record.</p>
+<% if StripeCheckout.configured? %>
+  <%= form_with url: checkout_practice_credits_path, class: "row" do %>
+    <div class="field"><label for="credits">How many</label><input id="credits" type="number" name="credits" min="1" max="100" value="6"></div>
+    <div class="actions"><button class="primary" type="submit">Buy with Stripe</button></div>
+  <% end %>
+<% else %>
+  <p class="flash notice">Buying online isn't switched on yet. Sondage adds credits for you; just ask.</p>
+<% end %>
+<table class="table">
+  <thead><tr><th>When</th><th>What</th><th></th><th class="num">Credits</th></tr></thead>
+  <tbody>
+    <% @entries.each do |e| %>
+      <tr><td><%= l(e.created_at, format: "%b %-d, %Y") %></td><td><%= e.label %></td><td><%= e.note %></td><td class="num"><%= e.amount.positive? ? "+#{e.amount}" : e.amount %></td></tr>
+    <% end %>
+  </tbody>
+</table>

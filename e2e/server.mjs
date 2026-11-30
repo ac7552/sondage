@@ -121,7 +121,7 @@ function file(res, p) {
   res.writeHead(200, { "Content-Type": types[path.extname(p)] || "application/octet-stream" });
   fs.createReadStream(p).pipe(res);
 }
-// A record or tape on order (ORDER=vinyl|cassette|vhs), like the web app's ProducerOrder.
+// A record or tape on order (ORDER=vinyl|cassette|thumb_drive|bound_transcript), like the web app's ProducerOrder.
 const order = process.env.ORDER ? { id: 1042, medium: process.env.ORDER, copies: 2, status: "ordered", share_url: null, files: [], received_at: null, link_removed_at: null } : null;
 const orderJson = () => (order && features.includes("producer_orders") ? [{
   id: order.id, format: order.medium, copies: order.copies, accession_type: meeting.accession_type, episode: meeting.episode, number: meeting.number, status: order.status, producer: { name: "Northside Pressing" },

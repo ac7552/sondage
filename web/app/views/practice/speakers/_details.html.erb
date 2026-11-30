@@ -1,0 +1,25 @@
+<%# The Speaker's details and Family Liaison (in-app intake: our recommendation in place of Typeform). %>
+<div class="row">
+  <div class="field"><%= f.label :given_name, "Given name (for the file names)" %><%= f.text_field :given_name, required: true %></div>
+  <div class="field"><%= f.label :surname, "Surname (for the file names)" %><%= f.text_field :surname, required: true %></div>
+</div>
+<div class="row">
+  <div class="field"><%= f.label :preferred_name, "What they like to be called" %><%= f.text_field :preferred_name %></div>
+  <div class="field"><%= f.label :convocation_year, "Convocation year" %><%= f.number_field :convocation_year, min: 2000, max: 2200, required: true %>
+    <p class="small muted">Starts every file name: <%= Date.current.year + 1 %>-surname-given. For a Voice Capsule alone, use the year it's recorded.</p></div>
+</div>
+<div class="row">
+  <div class="field"><%= f.label :birthdate %><%= f.date_field :birthdate %></div>
+  <div class="field"><%= f.label :location, "Where they live" %><%= f.text_field :location %></div>
+</div>
+<div class="field"><%= f.label :bio, "A few lines about them (for you; never shared)" %><%= f.text_area :bio, rows: 3 %></div>
+<h3>Family Liaison</h3>
+<p class="small muted">The person in the family who can see the Speaker's archive folder. Share the folder with their Google (or Dropbox) account from the Speaker's computer, then tick it below.</p>
+<div class="row">
+  <div class="field"><%= f.label :liaison_name, "Name" %><%= f.text_field :liaison_name %></div>
+  <div class="field"><%= f.label :liaison_relationship, "Relationship" %><%= f.text_field :liaison_relationship, placeholder: "daughter" %></div>
+</div>
+<div class="row">
+  <div class="field"><%= f.label :liaison_email, "Email" %><%= f.email_field :liaison_email %></div>
+  <div class="field"><%= f.label :liaison_google_account, "Account the folder is shared with" %><%= f.text_field :liaison_google_account, placeholder: "name@gmail.com" %></div>
+</div>

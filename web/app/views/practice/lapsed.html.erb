@@ -1,0 +1,5 @@
+<% page_title "Certification" %>
+<div class="narrow">
+  <h1>Your certification needs renewing</h1>
+  <p class="lede">Your Sondage certification <%= current_user.certification_expires_on ? "lapsed on #{l(current_user.certification_expires_on, format: '%B %-d, %Y')}" : "isn't active" %>. Your Speakers' archives are theirs and aren't affected. Please contact Sondage to renew.</p>
+</div>

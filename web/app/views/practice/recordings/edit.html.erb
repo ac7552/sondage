@@ -1,0 +1,9 @@
+<% page_title "Reschedule" %>
+<div class="narrow">
+  <p class="eyebrow"><%= link_to @speaker.display_name, practice_speaker_path(@speaker) %></p>
+  <h1>Reschedule <%= @recording.recording_label %></h1>
+  <%= form_with model: @recording, url: practice_speaker_recording_path(@speaker, @recording), scope: :meeting, method: :patch, class: "stack" do |f| %>
+    <div class="field"><%= f.label :scheduled_at, "When" %><%= f.datetime_local_field :scheduled_at, required: true %></div>
+    <div class="actions"><%= f.submit "Save", class: "primary" %><%= link_to "Back", practice_speaker_path(@speaker), class: "link" %></div>
+  <% end %>
+</div>

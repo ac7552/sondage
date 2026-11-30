@@ -461,9 +461,9 @@ async function loadHome() {
   $("#home-card").innerHTML = feature + tiles + chooseLater;
 }
 
-// ---------------------------------------------------------------- a record, cassette or VHS tape
+// ---------------------------------------------------------------- a record, cassette, thumb drive or transcript
 
-const FORMAT_WORDS = { vinyl: "vinyl record", cassette: "cassette", vhs: "VHS tape" };
+const FORMAT_WORDS = { vinyl: "vinyl record", cassette: "cassette", thumb_drive: "thumb drive", bound_transcript: "bound transcript" };
 function orderCards() {
   if (!on("producer_orders")) return "";
   return (state.me.orders || []).map((o) => {

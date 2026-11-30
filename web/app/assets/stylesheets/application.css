@@ -256,3 +256,14 @@ table.files td.mono { word-break: break-all; }
 .addresses { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
 .addresses address { font-style: normal; padding: 14px 16px; border: 1px solid var(--rule); border-radius: 6px; }
 .addresses address p { margin: 0; }
+
+/* Resounder: the CLS's practice and the LSP's sound checks */
+.code-big { font: 600 44px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .14em; margin: 6px 0; }
+.setup-code { border-color: var(--accent, #8a2e22); }
+.tag.alert { background: #fbe9e6; color: #8a2e22; }
+.checks li.done::marker { content: "✓  "; color: #2f6b3a; }
+.table { width: 100%; border-collapse: collapse; margin: 12px 0 24px; }
+.table td, .table th { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e6e0d4; vertical-align: top; }
+.table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.table tr.problem td { background: #fdf3f1; }
+.table tr.look td { background: #fdf9ee; }

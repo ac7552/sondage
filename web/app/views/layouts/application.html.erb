@@ -27,8 +27,11 @@
         <% end %>
         <% if (current_user.admin? || current_user.producer?) && feature?(:producer_orders) %><%= nav_link "Orders", producer_orders_path %><% end %>
         <% if current_user.admin? && feature?(:matching) %><%= nav_link "Matching", match_path %><% end %>
+        <% if current_user.historian? %><%= nav_link "My practice", practice_root_path %><%= nav_link "Credits", practice_credits_path %><% end %>
+        <% if current_user.lsp? %><%= nav_link "Reviews", lsp_reviews_path %><% end %>
+        <% if current_user.admin? %><%= nav_link "Invite", new_admin_invite_path %><% end %>
         <% if current_user.historian? && feature?(:matching) %><%= nav_link "Find Fellows", match_path %><%= nav_link "My profile", edit_historian_profile_path %><% end %>
-        <span class="who"><%= current_user.name %> · <%= current_user.role.capitalize %></span>
+        <span class="who"><%= current_user.name %> · <%= { "historian" => "Legacy Scholar", "lsp" => "Sound Professional", "fellow" => "Speaker" }.fetch(current_user.role, current_user.role.capitalize) %></span>
         <%= button_to "Sign out", destroy_user_session_path, method: :delete, class: "link" %>
       </nav>
     <% end %>

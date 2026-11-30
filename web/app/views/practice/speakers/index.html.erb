@@ -1,0 +1,22 @@
+<% page_title "My practice" %>
+<p class="eyebrow">Certified Legacy Scholar<% if current_user.certification_number.present? %> · <%= current_user.certification_number %><% end %></p>
+<h1>My practice</h1>
+<p class="lede">Your Speakers, their recordings and their archives. Sondage never holds a recording: each is kept by the Speaker, in at least three places, and their Family Liaison can see it.</p>
+<div class="actions">
+  <%= link_to "Add a Speaker", new_practice_speaker_path, class: "button primary" %>
+  <%= link_to "#{@credits} credit#{'s' unless @credits == 1} · buy more", practice_credits_path, class: "button quiet" %>
+</div>
+<% @speakers.each do |s| %>
+  <% recs = s.meetings.select { |m| m.interview? && m.cancelled_at.nil? } %>
+  <article class="card">
+    <p class="eyebrow"><%= s.season_key || "Season not set up" %> · <%= recs.count(&:sealed?) %> filed<% if recs.any? { |m| !m.sealed? } %> · next <%= when_label(recs.reject(&:sealed?).map(&:scheduled_at).compact.min) %><% end %></p>
+    <h3><%= s.display_name %></h3>
+    <p>
+      <span class="tag <%= 'good' if s.liaison_shared_at %>">Family Liaison <%= s.liaison_shared_at ? "has access" : (s.liaison_name.present? ? "not shared yet" : "not named") %></span>
+      <% if s.addenda_allocated.positive? %><span class="tag">Addenda <%= s.addenda.count %> of <%= s.addenda_allocated %></span><% end %>
+      <% waiting = recs.count { |m| m.lsp_status == "needs_attention" } %><% if waiting.positive? %><span class="tag alert"><%= waiting %> needs attention</span><% end %>
+    </p>
+    <div class="actions"><%= link_to "Open", practice_speaker_path(s), class: "button" %></div>
+  </article>
+<% end %>
+<% if @speakers.empty? %><p class="muted">No Speakers yet. Add your first one.</p><% end %>

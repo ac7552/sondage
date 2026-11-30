@@ -1,0 +1,27 @@
+<% page_title "Invite" %>
+<div class="narrow">
+  <h1>Invite a Legacy Scholar or Sound Professional</h1>
+  <%= error_summary(@user) %>
+  <%= form_with model: @user, url: admin_invites_path, scope: :user, class: "stack" do |f| %>
+    <div class="row">
+      <div class="field"><%= f.label :role, "Who" %><%= f.select :role, [["Certified Legacy Scholar", "historian"], ["Licensed Sound Professional", "lsp"]] %></div>
+      <div class="field"><%= f.label :name %><%= f.text_field :name, required: true %></div>
+    </div>
+    <div class="row">
+      <div class="field"><%= f.label :email %><%= f.email_field :email, required: true %></div>
+      <div class="field"><%= f.label :phone %><%= f.telephone_field :phone %></div>
+    </div>
+    <div class="row">
+      <div class="field"><%= f.label :certification_number %><%= f.text_field :certification_number %></div>
+      <div class="field"><%= f.label :certification_expires_on, "Certified until" %><%= f.date_field :certification_expires_on %></div>
+    </div>
+    <div class="actions"><%= f.submit "Invite", class: "primary" %></div>
+  <% end %>
+  <h2>Grant credits</h2>
+  <%= form_with url: grant_admin_invites_path, class: "row" do %>
+    <div class="field"><label for="user_id">Legacy Scholar</label><select id="user_id" name="user_id"><% @scholars.each do |s| %><option value="<%= s.id %>"><%= s.name %> (<%= s.credits %>)</option><% end %></select></div>
+    <div class="field"><label for="amount">Credits</label><input id="amount" type="number" name="amount" min="1" max="100" value="6"></div>
+    <div class="field"><label for="note">Note</label><input id="note" name="note"></div>
+    <div class="actions"><button type="submit">Grant</button></div>
+  <% end %>
+</div>

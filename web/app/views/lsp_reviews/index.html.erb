@@ -1,0 +1,15 @@
+<% page_title "Sound checks" %>
+<p class="eyebrow">Licensed Sound Professional<% if current_user.certification_number.present? %> · <%= current_user.certification_number %><% end %></p>
+<h1>Sound checks</h1>
+<p class="lede">Each recording's audio report, made on the Speaker's computer as it was filed: format, processing, every piece arrived, levels and the high frequencies. You confirm it's fit to keep, or say what needs attention. The sound itself never comes here.</p>
+<h2>Waiting</h2>
+<% @waiting.each do |m| %>
+  <article class="card">
+    <p class="eyebrow"><%= m.fellow.season_key %> · recorded <%= when_label(m.recorded_at) %> · CLS <%= m.host.name %></p>
+    <h3><%= m.recording_label %> <span class="tag <%= { 'ok' => 'good', 'problem' => 'alert' }[m.report&.dig('verdict')] %>"><%= m.report&.dig("verdict") %></span></h3>
+    <div class="actions"><%= link_to "Review", lsp_review_path(m), class: "button primary" %></div>
+  </article>
+<% end %>
+<% if @waiting.empty? %><p class="muted">Nothing waiting.</p><% end %>
+<h2>Done</h2>
+<ul><% @done.each do |m| %><li><%= m.recording_label %> · <%= m.fellow.season_key %> · <%= m.lsp_status.humanize %> <%= l(m.lsp_confirmed_at, format: "%b %-d") if m.lsp_confirmed_at %></li><% end %></ul>

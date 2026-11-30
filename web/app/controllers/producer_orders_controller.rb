@@ -1,4 +1,4 @@
-# Records, cassettes and VHS tapes of a Sitting, made by a producer.
+# Records, cassettes, thumb drives and bound transcripts of a recording, made by a vendor.
 #
 # Sondage takes the order (admin). The Senior Fellow's app shares a press-ready copy
 # from their own Dropbox and sends the link here; the producer downloads it, checks it,

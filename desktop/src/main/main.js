@@ -721,12 +721,13 @@ handle("storage:disconnect", async () => {
   return true;
 });
 
-// ---------------------------------------------------------------- a record, cassette or VHS tape, made by a producer
+// ---------------------------------------------------------------- Press Further: a vendor's folder
 //
-// The Senior Fellow presses one button. This makes a copy of the Sitting ready for
-// pressing (see core/producer.js), puts it in their Dropbox, and shares that one
-// folder with a link that only the producer is sent. Their masters and everything
-// else stay private. Once the producer has the files, the link is removed.
+// The CLS placed the order on the website; the app does this by itself, with no button
+// for the Speaker. It copies the recording's record-ready files (see core/producer.js)
+// into a folder beside the archive, puts it in their Dropbox, and shares that one
+// folder with a link that only the vendor is sent. The archival files and everything
+// else stay private. Once the vendor has the files, the link is removed.
 
 const orderProgress = (msg) => BrowserWindow.getAllWindows()[0]?.webContents.send("order:progress", msg);
 

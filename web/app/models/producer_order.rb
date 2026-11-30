@@ -1,4 +1,5 @@
-# A record, cassette or VHS tape of one Sitting (the "premium tier").
+# A record, cassette, thumb drive or bound transcript of one recording (Press Further).
+# The CLS chooses these as add-ons when booking; each becomes an order for a vendor.
 #
 #   ordered     Sondage takes the order: format, copies, where to post them.
 #   files_sent  The Senior Fellow's app has made a press-ready copy, put it in their
@@ -9,7 +10,8 @@
 #   shipped     Posted to the people named.
 # The producer also confirms they deleted their copy of the files.
 class ProducerOrder < ApplicationRecord
-  FORMATS = { "vinyl" => "Vinyl record", "cassette" => "Cassette", "vhs" => "VHS tape" }.freeze
+  # No VHS (Stephen: audio only).
+  FORMATS = { "vinyl" => "Vinyl record", "cassette" => "Cassette", "thumb_drive" => "Thumb drive", "bound_transcript" => "Bound transcript" }.freeze
   STATUSES = %w[ordered files_sent received made shipped].freeze
   STATUS_LABELS = { "ordered" => "Ordered", "files_sent" => "Files shared", "received" => "Files received", "made" => "Made", "shipped" => "Shipped" }.freeze
 

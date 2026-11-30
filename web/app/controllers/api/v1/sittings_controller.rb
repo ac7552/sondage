@@ -11,8 +11,10 @@ class Api::V1::SittingsController < Api::V1::BaseController
     return render(json: { error: "The Sitting can't end before it starts." }, status: :bad_request) if ended_at < started_at
 
     first_time = !meeting.sealed?
-    meeting.update!(status: "sealed") # held: the recording is with the Senior Fellow
-    SittingMailer.confirmation(meeting, started_at:, ended_at:).deliver_later if first_time
+    ended_reason = params[:ended_reason].presence_in(%w[completed paused_too_long]) || "completed"
+    # Held: the recording is with the Speaker. (An unfinished cassette is filed too.)
+    meeting.update!(status: "sealed", recorded_at: meeting.recorded_at || started_at, ended_reason:)
+    SittingMailer.confirmation(meeting, started_at:, ended_at:, ended_reason:).deliver_later if first_time
     AuditEvent.record!("sitting.held", actor: current_user, fellow: @fellow, subject: meeting)
     render json: { ok: true, emailed: first_time }
   rescue ArgumentError

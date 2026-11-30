@@ -16,6 +16,12 @@ class Api::V1::OrdersController < Api::V1::BaseController
     render json: { ok: true }
   end
 
+  # The app couldn't make or share the vendor's folder yet (it tries again next time).
+  def problem
+    AuditEvent.record!("order.problem", actor: current_user, fellow: @fellow, subject: @order, error: params[:error].to_s.first(300))
+    render json: { ok: true }
+  end
+
   def link_removed
     @order.update!(link_removed_at: Time.current, share_url: nil)
     AuditEvent.record!("order.link_removed", actor: current_user, fellow: @fellow, subject: @order)

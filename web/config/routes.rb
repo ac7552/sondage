@@ -9,7 +9,33 @@ Rails.application.routes.draw do
   resources :intake_questions, except: :show
   namespace :admin do
     resources :fellows, only: %i[new create]
+    # Inviting a Certified Legacy Scholar or a Licensed Sound Professional; granting credits.
+    resources :invites, only: %i[new create] do
+      post :grant, on: :collection
+    end
   end
+
+  # Resounder: the Certified Legacy Scholar's practice.
+  namespace :practice do
+    root "speakers#index"
+    resources :speakers, only: %i[index new create show update] do
+      member do
+        post :setup_code
+        patch :liaison_shared
+      end
+      resources :recordings, only: %i[new create edit update destroy]
+    end
+    resources :credits, only: :index do
+      collection do
+        post :checkout
+        get :done
+      end
+    end
+  end
+  post "stripe/webhook" => "stripe_webhooks#create", as: :stripe_webhook
+
+  # Resounder: the Licensed Sound Professional's reviews.
+  resources :lsp_reviews, path: "lsp", only: %i[index show update]
 
   resources :fellows, only: :show do
     patch :stage, on: :member
@@ -100,6 +126,12 @@ Rails.application.routes.draw do
       end
       post "interviews/:id/capsule" => "capsules#create", as: :interview_capsule
       post "interviews/:id/sitting" => "sittings#create", as: :interview_sitting
+      post "interviews/:id/started" => "recordings#started", as: :interview_started
+      post "interviews/:id/report" => "recordings#report", as: :interview_report
+      post "interviews/:id/lsp_filed" => "recordings#lsp_filed", as: :interview_lsp_filed
+      post "pair" => "pairings#create", as: :pair
+      post "addenda" => "addenda#create", as: :addenda
+      post "orders/:id/problem" => "orders#problem", as: :order_problem
       post "orders/:id/files" => "orders#files", as: :order_files
       post "orders/:id/link_removed" => "orders#link_removed", as: :order_link_removed
       resources :recoveries, only: %i[create show] do

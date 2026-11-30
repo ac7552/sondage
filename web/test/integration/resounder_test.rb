@@ -57,7 +57,7 @@ class ResounderTest < ActionDispatch::IntegrationTest
     assert @interview.reload.sealed?
     mail = SittingMailer.confirmation(@interview, started_at: Time.iso8601(times[:started_at]), ended_at: Time.iso8601(times[:ended_at]))
     text = mail.text_part.body.to_s
-    assert_includes text, "Sitting 01"
+    assert_includes text, "Voice Capsule 01"
     assert_includes text, "2:00 PM"
     assert_includes text, "2:58 PM"
     assert_includes text, "No AI was involved"
