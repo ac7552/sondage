@@ -821,7 +821,7 @@ button.key:focus-visible { outline: 3px solid #1e3a8a; outline-offset: 3px; }
 .pause-left { margin: 0; font-size: 19px; color: var(--accent); }
 .room.solo .stage { display: grid; place-items: center; }
 .room.solo .stage .tile { display: none; }
-.room.solo .stage::before { content: attr(data-solo); max-width: 22em; padding: 40px; font: 400 30px/1.4 var(--serif); color: var(--ink-2); text-align: center; }
+.room.solo .stage::before { content: attr(data-solo); max-width: 22em; padding: 40px; font: 400 30px/1.4 var(--serif); color: #e6dfd0; text-align: center; }
 
 /* Recording destination: a checklist of places */
 .checklist { list-style: none; padding: 0; margin: 24px 0; }

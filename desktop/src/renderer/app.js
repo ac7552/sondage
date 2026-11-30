@@ -1199,7 +1199,7 @@ async function startRecording(by) {
   $("#rec-banner").className = "rec-banner on";
   $("#rec-banner").textContent = "Recording";
   const sideWords = firstVersion() && sidesCount() > 1 ? ` Side ${sideLetter(room.side)} is recording.` : "";
-  setStatus(room.voiceWarning || (room.solo ? `Recording.${sideWords}` : `You are talking with ${room.iv.historian.name}.${sideWords}`));
+  setStatus(room.voiceWarning || (room.solo ? (sideWords.trim() || "Recording.") : `You are talking with ${room.iv.historian.name}.${sideWords}`));
   $("#start-rec").hidden = true;
   if (firstVersion()) {
     // No Stop and no Leave: Pause is the only key while the tape runs.
