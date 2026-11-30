@@ -24,13 +24,14 @@ const root = document.getElementById("room");
 const cfg = root.dataset;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const video = cfg.mediaType === "video";
 // Switched-on features (web/app/models/feature.rb). Without the attribute, an older
-// page: everything on. The first version is Stephen's Sondage Resounder: connect,
-// record throughout, either person stops, the Senior Fellow keeps the recording.
+// page: everything on. The first version is Stephen's Sondage Resounder: the Speaker
+// presses Record and Pause, the Speaker keeps the recording. Audio only.
 const features = cfg.features === undefined ? null : cfg.features.split(",").filter(Boolean);
 const on = (name) => features === null || features.includes(name);
 const firstVersion = !on("sealed_capsules");
+const video = cfg.mediaType === "video" && !firstVersion;
+if (!video) document.querySelector("#live .stage")?.classList.add("audio-only");
 // The first version is made like a cassette: sides of up to 22 minutes, a pause
 // between. The Senior Fellow's app runs the tape; this page follows it.
 const SIDES = Math.max(1, Number(cfg.sides || 1));
@@ -196,7 +197,7 @@ function updateSent() {
   let n = 0;
   for (const t of state.tracks.values()) n += t.chunks.length;
   const pending = state.sender.pendingCount;
-  $("sent").textContent = n === 0 ? "Nothing recorded yet." : `${n} piece${n === 1 ? "" : "s"} recorded · ${pending === 0 ? "all safely on the Fellow's computer" : `${pending} on the way`}`;
+  $("sent").textContent = n === 0 ? "Nothing recorded yet." : `${n} piece${n === 1 ? "" : "s"} recorded · ${pending === 0 ? "`all safely on ${cfg.fellowName.split(" ")[0]}'s computer`" : `${pending} on the way`}`;
 }
 
 $("join").addEventListener("click", async () => {

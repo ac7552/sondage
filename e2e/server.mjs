@@ -27,7 +27,7 @@ const sides = +(process.env.SIDES || 2);
 const sittingMinutes = sideMinutes * sides;
 const sittingsReported = [];
 // The recording a CLS booked (Resounder: a Season episode named for its frame, or a Voice Capsule).
-const meeting = { id: 1, title: "Life history interview with Eleanor Ruiz", media_type: process.env.MEDIA || "video", status: process.env.MEETING_STATUS || "scheduled", scheduled_at: new Date(Date.now() + 3600e3).toISOString(),
+const meeting = { id: 1, title: "Life history interview with Eleanor Ruiz", media_type: process.env.MEDIA || (features.includes("sealed_capsules") ? "video" : "audio"), status: process.env.MEETING_STATUS || "scheduled", scheduled_at: new Date(Date.now() + 3600e3).toISOString(),
   accession_type: process.env.ACCESSION || "season_episode", episode: process.env.EPISODE || "formation", number: 1, lsp_status: null, lsp_filed: false, recording_started_at: null, recorded_at: null, ended_reason: null };
 const addenda = []; // recordings the Speaker made alone
 const reports = []; // audio reports, for the LSP
