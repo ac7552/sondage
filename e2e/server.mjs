@@ -26,7 +26,19 @@ const sideMinutes = +(process.env.SIDE_MINUTES || 22);
 const sides = +(process.env.SIDES || 2);
 const sittingMinutes = sideMinutes * sides;
 const sittingsReported = [];
-const meeting = { id: 1, title: "Life history interview with Eleanor Ruiz", media_type: process.env.MEDIA || "video", status: process.env.MEETING_STATUS || "scheduled", scheduled_at: new Date(Date.now() + 3600e3).toISOString() };
+// The recording a CLS booked (Resounder: a Season episode named for its frame, or a Voice Capsule).
+const meeting = { id: 1, title: "Life history interview with Eleanor Ruiz", media_type: process.env.MEDIA || "video", status: process.env.MEETING_STATUS || "scheduled", scheduled_at: new Date(Date.now() + 3600e3).toISOString(),
+  accession_type: process.env.ACCESSION || "season_episode", episode: process.env.EPISODE || "formation", number: 1, lsp_status: null, lsp_filed: false, recording_started_at: null, recorded_at: null, ended_reason: null };
+const addenda = []; // recordings the Speaker made alone
+const reports = []; // audio reports, for the LSP
+const resounder = {
+  pauseLimit: +(process.env.PAUSE_LIMIT || 600),
+  destinationsRequired: +(process.env.DESTINATIONS || 3),
+  liaison: { name: "Ana Ruiz", relationship: "daughter", shared_at: process.env.LIAISON_SHARED === "0" ? null : new Date(Date.now() - 86400e3).toISOString() },
+  addendaAllocated: +(process.env.ADDENDA ?? 2),
+  setupCode: "ABCD2345",
+};
+const findMeeting = (id) => (String(id) === "1" ? meeting : addenda.find((a) => String(a.id) === String(id)));
 const tokens = new Map(); // token -> "fellow" | "heir"
 users.heir = { id: 9, name: "Ana Ruiz", email: "ana@example.com", role: "heir", password: "heir-demo-2026" };
 const claim = { id: 1, status: null, contactSha: null, release_after: null }; // after a Fellow's death
@@ -112,7 +124,7 @@ function file(res, p) {
 // A record or tape on order (ORDER=vinyl|cassette|vhs), like the web app's ProducerOrder.
 const order = process.env.ORDER ? { id: 1042, medium: process.env.ORDER, copies: 2, status: "ordered", share_url: null, files: [], received_at: null, link_removed_at: null } : null;
 const orderJson = () => (order && features.includes("producer_orders") ? [{
-  id: order.id, format: order.medium, copies: order.copies, sitting: 3, status: order.status, producer: { name: "Northside Pressing" },
+  id: order.id, format: order.medium, copies: order.copies, accession_type: meeting.accession_type, episode: meeting.episode, number: meeting.number, status: order.status, producer: { name: "Northside Pressing" },
   remove_link: !!order.received_at && !order.link_removed_at, share_url: order.received_at && !order.link_removed_at ? order.share_url : null,
 }] : []);
 
@@ -177,6 +189,17 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
   if (p.startsWith("/dbx/")) return dropboxStandin(req, res, p.slice(4));
+  // A Speaker's one-time setup code, from their CLS (mirrors Api::V1::PairingsController).
+  if (p === "/api/v1/pair" && req.method === "POST") {
+    const b = await body(req);
+    if (String(b.code || "").toUpperCase() !== resounder.setupCode) return json(res, 422, { error: "That code isn't right. Check it with your Legacy Scholar; each code works once." });
+    const t = crypto.randomBytes(20).toString("hex");
+    tokens.set(t, "fellow");
+    resounder.setupCode = null; // used up
+    log("Speaker paired with a setup code");
+    const u = users.fellow;
+    return json(res, 201, { token: t, user: { id: u.id, name: u.name, email: u.email, role: u.role } });
+  }
   if (p === "/api/v1/session" && req.method === "POST") {
     const b = await body(req);
     const u = [users.fellow, users.heir].find((x) => x.email === b.email && x.password === b.password);
@@ -191,13 +214,21 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v1/me") {
     return json(res, 200, {
       user: { id: 3, name: users.fellow.name, email: users.fellow.email, role: "fellow" },
-      features, sitting: { minutes: sittingMinutes, side_minutes: sideMinutes, sides }, storage: { dropbox_app_key: process.env.DROPBOX_APP_KEY || null },
-      fellow: { id: 1, name: users.fellow.name, stage: "interview", season: { key: "2027-ruiz-eleanor", given_name: "Eleanor", surname: "Ruiz", convocation_year: 2027 }, signing_public_key: users.fellow.signing_public_key, age_recipient: fellow.age_recipient,
+      features, sitting: { minutes: sittingMinutes, side_minutes: sideMinutes, sides, pause_limit_seconds: resounder.pauseLimit, destinations_required: resounder.destinationsRequired }, storage: { dropbox_app_key: process.env.DROPBOX_APP_KEY || null },
+      partners: [
+        { makes: "A vinyl record", blurb: "One side of the record for each side of the cassette.", name: null },
+        { makes: "A cassette", blurb: "A real tape, duplicated in real time.", name: null },
+        { makes: "A thumb drive", blurb: "The record-ready files and their record, to keep in a drawer.", name: null },
+        { makes: "A bound transcript", blurb: "Every word, typed by a person and bound as a book.", name: null },
+      ],
+      fellow: { id: 1, name: users.fellow.name, stage: "interview", season: { key: "2027-ruiz-eleanor", given_name: "Eleanor", surname: "Ruiz", convocation_year: 2027 },
+        liaison: resounder.liaison, addenda: { allocated: resounder.addendaAllocated, used: addenda.length }, signing_public_key: users.fellow.signing_public_key, age_recipient: fellow.age_recipient,
         safety_contacts: safety.contacts.map(({ id, name, email, role, heir }) => ({ id, name, email, role, heir: !!heir })), pending_recovery_id: safety.recoveries.find((r) => r.status === "pending")?.id || null,
         historian: hist.matched?.name || null, journal_prompts_waiting: waitingPrompts().length, next_journal_prompt: waitingPrompts()[0] || null, journal_entries_count: jr.entries.length,
         last_journal_entry: jr.entries.length ? (({ written_on, body, voice }) => ({ written_on, body: (body || "").slice(0, 600), voice: !!voice }))(jr.entries[jr.entries.length - 1]) : null },
       orders: orderJson(),
-      interviews: [{ ...meeting, ...(features.includes("sealed_capsules") ? { part: 1, parts: 1 } : { part: 3, sitting: 3, parts: 3 }), historian: { name: users.historian.name, signing_public_key: users.historian.signing_public_key }, capsule: null, ...iceFor(3) }],
+      interviews: [{ ...meeting, ...(features.includes("sealed_capsules") ? { part: 1, parts: 1 } : { part: 3, sitting: 3, parts: 3 }), historian: { name: users.historian.name, signing_public_key: users.historian.signing_public_key }, capsule: null, ...iceFor(3) },
+        ...addenda.map((a) => ({ ...a, historian: null }))],
     });
   }
   if (p === "/api/v1/keys" && req.method === "PUT") {
@@ -256,13 +287,47 @@ const server = http.createServer(async (req, res) => {
   if (p === "/api/v1/match_intro") { const b = await body(req); hist.intro = b.fellow.match_intro; hist.languages = b.fellow.languages; log("matching: intro saved"); return json(res, 204, {}); }
   if (p === "/test/confirm-match") { const h = hist.list.find((r) => r.chosen && r.wants_you); hist.matched = { ...h }; delete hist.matched.chosen; delete hist.matched.wants_you; log(`matching: admin confirmed ${h.name}`); return json(res, 200, {}); }
   // First version: the Senior Fellow's app reports the Sitting, and Sondage emails them.
-  if (p === "/api/v1/interviews/1/sitting" && req.method === "POST") {
+  let im;
+  if ((im = p.match(/^\/api\/v1\/interviews\/(\d+)\/(sitting|started|report|lsp_filed)$/)) && req.method === "POST") {
+    const mt = findMeeting(im[1]);
+    if (!mt) return json(res, 404, { error: "Not found" });
     const b = await body(req);
+    if (im[2] === "started") {
+      // The first Record press spends the recording's credit.
+      if (!mt.recording_started_at) { mt.recording_started_at = new Date().toISOString(); log(`recording ${mt.id} started: credit spent`); }
+      return json(res, 200, { ok: true });
+    }
+    if (im[2] === "report") {
+      reports.push({ meeting: mt.id, report: b.report });
+      mt.lsp_status = "waiting";
+      log(`audio report for ${mt.id}: ${b.report?.verdict}; the LSP is emailed`);
+      return json(res, 200, { ok: true });
+    }
+    if (im[2] === "lsp_filed") { mt.lsp_filed = true; log(`the LSP's confirmation for ${mt.id} is filed in the archive`); return json(res, 200, { ok: true }); }
     if (!b.started_at || !b.ended_at) return json(res, 400, { error: "started_at and ended_at are required" });
-    const first = meeting.status !== "sealed";
-    meeting.status = "sealed";
-    if (first) { sittingsReported.push(b); log(`sitting reported; confirmation email to ${users.fellow.email}: ${b.started_at} to ${b.ended_at}`); }
+    const first = mt.status !== "sealed";
+    mt.status = "sealed";
+    mt.recorded_at = b.started_at;
+    mt.ended_reason = b.ended_reason || "completed";
+    if (first) { sittingsReported.push({ ...b, meeting: mt.id }); log(`recording ${mt.id} reported (${mt.ended_reason}); confirmation email to ${users.fellow.email}: ${b.started_at} to ${b.ended_at}`); }
     return json(res, 200, { ok: true, emailed: first });
+  }
+  // The Speaker records on their own: a private addendum, numbered here.
+  if (p === "/api/v1/addenda" && req.method === "POST") {
+    if (addenda.length >= resounder.addendaAllocated) return json(res, 422, { error: "No private addenda left. Your Legacy Scholar can allow more." });
+    const a = { id: 100 + addenda.length + 1, title: "Private addendum", media_type: "audio", status: "scheduled", scheduled_at: null, accession_type: "private_addendum", number: addenda.length + 1, lsp_status: null, lsp_filed: false };
+    addenda.push(a);
+    log(`private addendum ${a.number} opened (${addenda.length} of ${resounder.addendaAllocated})`);
+    return json(res, 201, { interview: { ...a, historian: null } });
+  }
+  if (p === "/test/reports") return json(res, 200, { reports, meeting, addenda });
+  // Stands in for the LSP pressing Confirm on their page.
+  if (p === "/test/lsp" && req.method === "POST") {
+    const b = await body(req);
+    const mt = findMeeting(b.meeting || 1);
+    Object.assign(mt, { lsp_status: b.status || "confirmed", lsp_note: b.note || null, lsp_confirmed_at: new Date().toISOString(), lsp: { name: "Ana Ortiz", certification_number: "LSP-0042" }, lsp_filed: false });
+    log(`LSP ${mt.lsp_status} recording ${mt.id}`);
+    return json(res, 200, {});
   }
   if (p === "/test/sittings") return json(res, 200, { sittings: sittingsReported, meeting });
   if (p === "/api/v1/orders/1042/files" && req.method === "POST" && order) {
@@ -277,6 +342,7 @@ const server = http.createServer(async (req, res) => {
     log(`order ${order.id}: the app says the link is down`);
     return json(res, 200, { ok: true });
   }
+  if (p === "/api/v1/orders/1042/problem" && req.method === "POST") { const b = await body(req); log(`order 1042: the app couldn't send it yet: ${b.error}`); return json(res, 200, { ok: true }); }
   if (p === "/test/order") return json(res, 200, { order, dropbox: { links: [...dbx.links], revoked: dbx.revoked } });
   if (p === "/test/order/received" && req.method === "POST") { order.status = "received"; order.received_at = new Date().toISOString(); log(`order ${order.id}: the producer has the files`); return json(res, 200, {}); }
   if (p === "/api/v1/interviews/1/capsule" && req.method === "POST") {
@@ -386,7 +452,7 @@ const server = http.createServer(async (req, res) => {
     if (meeting.media_type === "video") html = html.replace('class="stage audio-only"', 'class="stage "');
     // As the Rails view does (meetings/room.html.erb): the first version's own words.
     if (!features.includes("sealed_capsules")) html = html.replace(/<p class="small muted">You start and end the recording\.[^<]*<\/p>/,
-      `<p class="small muted">Like a cassette: recording starts when Eleanor connects. Each side runs up to ${sideMinutes >= 1 ? Math.round(sideMinutes) + " minutes" : Math.round(sideMinutes * 60) + " seconds"} and stops by itself; after a short pause, either of you starts the next side. Either of you can stop. The recording is kept on Eleanor's computer.</p>`);
+      `<p class="small muted">Like a cassette: Eleanor presses Record when you're both ready, and can Pause. Each side runs up to ${sideMinutes >= 1 ? Math.round(sideMinutes) + " minutes" : Math.round(sideMinutes * 60) + " seconds"} and stops by itself; after a short break, Eleanor presses Record for the next side. Your voice is recorded here, uncompressed, and sent piece by piece to Eleanor's computer; this page keeps each piece only until their computer confirms it.</p>`);
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     return res.end(html);
   }

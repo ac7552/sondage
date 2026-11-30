@@ -69,7 +69,7 @@
       <% if feature?(:sealed_capsules) %>
         <p class="small muted">You start and end the recording. <%= @fellow.display_name.split.first %>'s app saves it on their computer and shows them a large "Recording" sign.</p>
       <% else %>
-        <p class="small muted">Like a cassette: recording starts when <%= @fellow.display_name.split.first %> connects. Each side runs up to <%= Rails.configuration.x.side_minutes.to_i.nonzero? || Rails.configuration.x.side_minutes %> minutes and stops by itself<% if Rails.configuration.x.sides > 1 %>; after a short pause, either of you starts the next side<% end %>. Either of you can stop. The recording is kept on <%= @fellow.display_name.split.first %>'s computer.</p>
+        <p class="small muted">Like a cassette: <%= @fellow.display_name.split.first %> presses Record when you're both ready, and can Pause. Each side runs up to <%= Rails.configuration.x.side_minutes.to_i.nonzero? || Rails.configuration.x.side_minutes %> minutes and stops by itself<% if Rails.configuration.x.sides > 1 %>; after a short break, <%= @fellow.display_name.split.first %> presses Record for the next side<% end %>. Your voice is recorded here, uncompressed, and sent piece by piece to <%= @fellow.display_name.split.first %>'s computer; this page keeps each piece only until their computer confirms it.</p>
       <% end %>
       <details open>
         <summary class="eyebrow">Your questions</summary>

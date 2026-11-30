@@ -9,7 +9,7 @@ const call = async (channel, arg) => {
 
 contextBridge.exposeInMainWorld("sondage", {
   config: { get: () => call("config:get"), set: (c) => call("config:set", c), chooseVault: () => call("vault:choose") },
-  auth: { signIn: (a) => call("auth:signIn", a), signOut: () => call("auth:signOut") },
+  auth: { signIn: (a) => call("auth:signIn", a), pair: (a) => call("auth:pair", a), signOut: () => call("auth:signOut") },
   api: (method, path, body) => call("api", { method, path, body }),
   apiBytes: (path) => call("api:bytes", { path }), // e.g. a journal voice note
   cableUrl: () => call("cable:url"),
@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld("sondage", {
     manifest: (sessionId, context) => call("rec:manifest", { sessionId, context }),
     seal: (sessionId, historianSignature, historianPublicKey) => call("rec:seal", { sessionId, historianSignature, historianPublicKey }),
     deliver: (args) => call("rec:deliver", args),
+    onDeliver: (fn) => ipcRenderer.on("deliver:progress", (_e, msg) => fn(msg)),
   },
   // The Senior Fellow's own Dropbox (the cloud copy).
   storage: {
@@ -63,8 +64,12 @@ contextBridge.exposeInMainWorld("sondage", {
     use: (root) => call("folder:use", { root }),
     useComputer: () => call("folder:useComputer"),
     choose: () => call("folder:choose"),
+    addMirror: (root) => call("folder:addMirror", { root }),
+    removeMirror: (p) => call("folder:removeMirror", { path: p }),
   },
   // A record, cassette or VHS tape: the copy for the producer, shared from Dropbox.
+  // The Licensed Sound Professional's confirmation, filed in the archive.
+  lsp: { file: (args) => call("lsp:file", args) },
   order: {
     send: (order, seasonKey) => call("order:send", { order, seasonKey }),
     unshare: (orderId, url) => call("order:unshare", { orderId, url }),

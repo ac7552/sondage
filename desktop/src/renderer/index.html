@@ -17,6 +17,8 @@
       <button data-go="story" class="navlink" data-for="fellow">My life story</button>
       <button data-go="journal" class="navlink" data-for="fellow">My journal</button>
       <button data-go="vault" class="navlink">My recordings</button>
+      <button data-go="destinations" class="navlink" data-resounder>Recording destination</button>
+      <button data-go="further" class="navlink" data-resounder>Press Further</button>
       <button data-go="settings" class="navlink">Help</button>
       <button id="sign-out" class="navlink signout">Sign out</button>
     </nav>
@@ -34,7 +36,16 @@
           </figcaption>
         </figure>
         <div class="auth-form">
-          <h1>Welcome back.</h1>
+          <h1>Welcome.</h1>
+          <!-- A Speaker signs in with the code their Legacy Scholar gives them. -->
+          <form id="pair-form" class="form">
+            <p class="big">Type the setup code your Legacy Scholar gave you.</p>
+            <label>Your setup code<input name="code" class="code-input" autocomplete="one-time-code" inputmode="text" maxlength="11" placeholder="ABCD-2345" required /></label>
+            <p class="problem" id="pair-error" hidden></p>
+            <button class="primary" type="submit">Continue</button>
+            <p class="small">No code? Call your Legacy Scholar. It's on the card they sent you.</p>
+          </form>
+          <details class="helpers-only" id="signin-helpers"><summary>For helpers: sign in with email</summary>
           <p class="big">Type your email and your password.</p>
           <form id="signin-form" class="form">
             <label>Your email<input name="email" type="email" autocomplete="username" required /></label>
@@ -43,8 +54,9 @@
             <button class="primary" type="submit">Sign in</button>
           </form>
           <p class="small">Forgot your password? Go to the Sondage website and click <em>Forgot your password?</em> Or call your Sondage helper.</p>
+          </details>
           <details class="helpers-only"><summary>For helpers: server address</summary>
-            <label>Sondage web address<input id="server-url" form="signin-form" name="serverUrl" type="url" /></label>
+            <label>Sondage web address<input id="server-url" name="serverUrl" type="url" /></label>
           </details>
           <p class="auth-foot">Human-made. No AI is used to collect, record or interpret anything here.</p>
         </div>
@@ -222,7 +234,7 @@
               <span class="deck-mic" aria-hidden="true"></span>
               <div class="deck-brand" aria-hidden="true">
                 <span class="deck-name">SONDAGE</span>
-                <span class="deck-spec">AUTOMATIC STOP · ALC</span>
+                <span class="deck-spec">AUTOMATIC STOP</span>
               </div>
               <div class="deck-counter">
                 <span class="deck-counter-tag" id="deck-counter-tag">SIDE A · TIME LEFT</span>
@@ -233,16 +245,17 @@
             <div class="deck-keys">
               <div class="key-col"><span class="key-tag inv">RECORD</span><button class="key rec" id="key-rec" aria-label="Record" disabled><i></i></button></div>
               <div class="key-col" aria-hidden="true"><span class="key-tag inv">PLAY</span><span class="key play"></span></div>
-              <div class="key-col" aria-hidden="true"><span class="key-tag">PAUSE</span><span class="key pause"></span></div>
-              <div class="key-col"><span class="key-tag">STOP</span><button class="key stop" id="key-stop" aria-label="Stop" disabled></button></div>
+              <div class="key-col"><span class="key-tag">PAUSE</span><button class="key pause" id="key-pause" aria-label="Pause" disabled></button></div>
             </div>
           </div>
           <p class="big" id="room-status">Waiting for your interviewer…</p>
           <p class="timer" id="timer" hidden>0:00</p>
           <p class="saved" id="saved-line" hidden>Saved safely on this computer ✓</p>
+          <p class="small pause-left" id="pause-left" hidden></p>
           <div class="console-foot">
             <button class="danger" id="end-rec" hidden>Stop and save</button>
-            <button class="record" id="start-rec" hidden>Start recording</button>
+            <button class="record" id="start-rec" hidden>Record</button>
+            <button class="pause-button" id="pause-rec" hidden>Pause</button>
             <button class="quiet" id="leave-room">Leave</button>
           </div>
         </aside>
@@ -256,6 +269,8 @@
         <p class="big" id="seal-lede">Please keep this window open. This takes about a minute.</p>
         <!-- First version: the cassette is ejected, cased, labelled and stacked (save-scene.js). -->
         <canvas class="save-scene" id="save-scene" hidden aria-hidden="true"></canvas>
+        <!-- First version: what's being filed, scrolling past like a card catalogue. -->
+        <div class="archive-scroll" id="archive-scroll" hidden aria-hidden="true"><div class="archive-scroll-inner" id="archive-scroll-inner"></div></div>
         <div class="progress" aria-hidden="true"><div id="seal-bar"></div></div>
         <ol class="seal-steps" id="seal-steps"></ol>
         <div class="buttons" id="seal-nudge" hidden>
@@ -381,6 +396,29 @@
         <div class="photo-band" style="background-image: url(photos/fellow-in-session.jpg)"></div>
         <h1>Recordings left to you</h1>
         <div id="heir-body"></div>
+      </div>
+    </section>
+
+    <!-- ============ Recording destination (first version): where every recording goes ============ -->
+    <section class="view" id="view-destinations" hidden>
+      <div class="page">
+        <h1>Recording destination</h1>
+        <p class="big">Every recording is kept in at least three places, so nothing is lost if one of them fails. Your Legacy Scholar will help you set these up before your first recording.</p>
+        <ol class="checklist" id="dest-list"></ol>
+        <p class="big" id="dest-summary"></p>
+        <div class="buttons stack-buttons" id="dest-add"></div>
+        <p class="problem" id="dest-error" hidden></p>
+        <p class="small">Sondage never sees inside these places, and keeps no copy of your recordings.</p>
+      </div>
+    </section>
+
+    <!-- ============ Press Further (first version): information only ============ -->
+    <section class="view" id="view-further" hidden>
+      <div class="page">
+        <h1>Press Further</h1>
+        <p class="big">Your recordings can become something you hold: a record, a cassette, a thumb drive or a bound transcript. Your Legacy Scholar arranges these with you; nothing here costs anything or orders anything.</p>
+        <div id="further-list"></div>
+        <p class="small" id="further-note"></p>
       </div>
     </section>
 

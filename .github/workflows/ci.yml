@@ -76,7 +76,7 @@ jobs:
           CHROME: /usr/bin/google-chrome
         run: |
           node make-camera.mjs
-          SONDAGE_FEATURES= SIDE_MINUTES=0.25 DROPBOX_APP_KEY=test-app-key node server.mjs > server-sitting.log 2>&1 &
+          SONDAGE_FEATURES= SIDE_MINUTES=0.25 PAUSE_LIMIT=15 DROPBOX_APP_KEY=test-app-key node server.mjs > server-sitting.log 2>&1 &
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
           CLOUD=1 xvfb-run -a node e2e-sitting.mjs
           kill %1

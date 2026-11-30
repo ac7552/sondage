@@ -1,8 +1,9 @@
-// End to end: a vinyl record of a Sitting (the premium tier).
-//   Sondage has taken an order. The Senior Fellow presses "Send it to Northside
-//   Pressing": the app makes a press-ready copy (both voices centred, 24-bit), puts it
-//   in their Dropbox, shares that one folder, and tells Sondage. The producer has the
-//   files; the app takes the link down.
+// End to end: a vinyl record of a recording (Press Further).
+//   The Legacy Scholar placed the order on the website. The Speaker doesn't press
+//   anything: when the app next opens, it copies the recording's record-ready files
+//   (both voices centred, 44.1 kHz 24-bit) into a vendor's folder, puts it in their
+//   Dropbox, shares that one folder, and tells Sondage. The vendor has the files; the
+//   app takes the link down.
 //
 // Needs the Sitting filed by e2e-sitting.mjs (out/sitting-desktop/vault). Then:
 //   SONDAGE_FEATURES=producer_orders ORDER=vinyl MEETING_STATUS=sealed DROPBOX_APP_KEY=test-app-key node server.mjs &
@@ -16,7 +17,7 @@ const SP = path.dirname(new URL(import.meta.url).pathname);
 const OUT = path.join(SP, "out");
 const DESK = path.resolve(SP, "../desktop");
 const archive = path.join(OUT, "sitting-desktop", "vault");
-const sittingDir = path.join(archive, "sondage-archive/2027-ruiz-eleanor/v1/content/03-sittings/sitting-03");
+const sittingDir = path.join(archive, "sondage-archive/2027-ruiz-eleanor/v1/content/03-sittings/formation");
 const userData = path.join(OUT, "order-userdata");
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, `order-${name}.png`) });
 const step = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
@@ -42,21 +43,21 @@ win.on("console", (m) => m.type() === "error" && console.log("APP", m.text()));
 win.on("dialog", (d) => d.accept());
 await win.setViewportSize({ width: 1280, height: 860 }).catch(() => {});
 await win.waitForSelector("#view-signin:not([hidden])");
+await win.click("#signin-helpers summary");
 await win.fill('#signin-form [name="email"]', "eleanor@sondage.test");
 await win.fill('#signin-form [name="password"]', "sondage-demo-2026");
 await win.click('#signin-form button[type="submit"]');
 
-// ---------------------------------------------------------------- the order, on the home screen
-await win.waitForSelector("#view-home:not([hidden]) [data-order-send]", { timeout: 20000 });
-step("home: " + (await win.textContent("#home-card .order-card")).replace(/\s+/g, " ").trim());
+// ---------------------------------------------------------------- the order goes by itself
+await win.waitForSelector("#view-home:not([hidden]) .archive-door", { timeout: 20000 });
 await shot(win, "1-home");
-await win.click("[data-order-send]");
-await win.waitForFunction(() => /^Sent to|We need a little help|The copy is ready/.test(document.getElementById("seal-title").textContent), null, { timeout: 120000 });
-await shot(win, "2-sent");
-const err = await win.$eval("#seal-error", (e) => (e.hidden ? null : e.textContent));
-if (err) fail("sending failed: " + err);
-step("sent: " + (await win.textContent("#seal-title")) + " " + (await win.textContent("#seal-lede")));
-step("steps: " + (await win.$$eval("#seal-steps li", (lis) => lis.map((l) => `${l.dataset.label} [${l.className}] ${l.querySelector(".say").textContent}`).join(" | "))));
+if (await win.$("[data-order-send]")) fail("the Speaker shouldn't have a button to press");
+for (let i = 0; i < 240; i++) {
+  if ((await server("/test/order")).order.status === "files_sent") break;
+  if (i === 239) fail("the app should send the order's folder by itself");
+  await win.waitForTimeout(500);
+}
+step("sent by itself, with no button to press");
 
 // ---------------------------------------------------------------- what the producer gets
 const { order, dropbox } = await server("/test/order");
@@ -69,9 +70,9 @@ if (sharedPath !== "/vault/for-producers/for-producer-order-1042" || link.settin
 const remoteDir = path.join(OUT, "dropbox", sharedPath);
 const shared = fs.readdirSync(remoteDir).sort();
 step("in the shared folder: " + shared.join(", "));
-if (shared.some((f) => /_master-/.test(f))) fail("the masters must never be shared");
-const press = shared.filter((f) => /_press-side-[ab]_/.test(f));
-if (press.length !== 2) fail("expected one press file per side");
+if (shared.some((f) => /archival/.test(f))) fail("the archival files must never be shared");
+const press = shared.filter((f) => /_record-ready-side-[ab]_/.test(f));
+if (press.length !== 2) fail("expected one record-ready file per side");
 
 const record = JSON.parse(fs.readFileSync(path.join(sittingDir, fs.readdirSync(sittingDir).find((f) => /sitting-record/.test(f))), "utf8"));
 for (const [i, name] of press.entries()) {
@@ -88,23 +89,23 @@ for (const [i, name] of press.entries()) {
   }
   const peakDb = 20 * Math.log10(peak / 8388607);
   step(`${name}: ${fmt === 1 ? "PCM" : fmt} ${bits}-bit, ${ch} channels, ${rate} Hz, ${(frames / rate).toFixed(1)}s, peak ${peakDb.toFixed(2)} dBFS, channels identical: ${differ === 0}`);
-  if (fmt !== 1 || bits !== 24 || ch !== 2) fail("press files should be 24-bit stereo PCM");
+  if (fmt !== 1 || bits !== 24 || ch !== 2 || rate !== 44100) fail("record-ready files should be 24-bit stereo PCM at 44.1 kHz");
   if (differ) fail("both voices should be centred (identical channels)");
   if (Math.abs(peakDb + 1) > 0.1) fail("the loudest moment should be at -1 dBFS");
-  if (Math.abs(frames / rate - record.sides[i].duration_seconds) > 0.01) fail("a press file should be exactly as long as its side");
+  if (Math.abs(frames / rate - record.sides[i].duration_seconds) > 0.01) fail("a record-ready file should be exactly as long as its side");
 }
 const sheet = JSON.parse(fs.readFileSync(path.join(remoteDir, shared.find((f) => /_order-1042_/.test(f))), "utf8"));
 step(`order sheet: ${sheet.format}, ${sheet.copies} copies; "${sheet.how_to_use}"`);
-// The masters on this computer are untouched.
+// The archival files on this computer are untouched.
 for (const s of record.sides) {
-  const sha = crypto.createHash("sha512").update(fs.readFileSync(path.join(sittingDir, s.master_file))).digest("hex");
-  if (sha !== s.sha512) fail("a master changed");
+  const sha = crypto.createHash("sha512").update(fs.readFileSync(path.join(sittingDir, s.archival.file))).digest("hex");
+  if (sha !== s.archival.sha512) fail("an archival file changed");
 }
-step("the masters on this computer are unchanged, and weren't shared");
+step("the archival files on this computer are unchanged, and weren't shared");
 
 // ---------------------------------------------------------------- the producer has it; the link comes down
 await server("/test/order/received", { method: "POST" });
-await win.click("#seal-home");
+await win.click("#brand-home");
 for (let i = 0; i < 40; i++) {
   const s = await server("/test/order");
   if (s.order.link_removed_at && s.dropbox.links.length === 0) {
@@ -114,9 +115,6 @@ for (let i = 0; i < 40; i++) {
   if (i === 39) fail("the app should take the link down once the producer has the files");
   await win.waitForTimeout(500);
 }
-await win.click("#brand-home").catch(() => {});
-await win.waitForTimeout(1500);
-step("home afterwards: " + (await win.textContent("#home-card .order-card")).replace(/\s+/g, " ").trim());
 await shot(win, "3-home-after");
 await app.close();
 step("done");

@@ -11,6 +11,7 @@ import { mountTimeline } from "../shared/timeline.js";
 import { Cassette, deckTextures } from "./cassette.js";
 import { Cassette3D } from "./cassette3d.js";
 import { SaveScene } from "./save-scene.js";
+import * as R from "./resounder.js";
 
 const S = window.sondage;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -34,9 +35,11 @@ const on = (name) => !Array.isArray(state.me?.features) || state.me.features.inc
 const firstVersion = () => !on("sealed_capsules");
 const pad2 = (n) => String(n || 1).padStart(2, "0");
 function applyFeatures() {
+  $$("#nav [data-resounder]").forEach((b) => (b.hidden = !firstVersion()));
+  if (firstVersion()) $('#nav [data-go="vault"]').hidden = true;
   $('#nav [data-go="story"]').hidden = !on("timeline");
   $('#nav [data-go="journal"]').hidden = !on("journal");
-  $('#nav [data-go="vault"]').hidden = !on("recordings_vault");
+  if (!firstVersion()) $('#nav [data-go="vault"]').hidden = !on("recordings_vault");
 }
 
 // ---------------------------------------------------------------- navigation
@@ -47,7 +50,7 @@ function show(name) {
   // The current page is shown in [ brackets ] in the top bar.
   const section = { listen: "vault" }[name] || name;
   $$("#nav [data-go]").forEach((b) => b.classList.toggle("active", b.dataset.go === section || (section === "heir" && b.dataset.go === "home")));
-  $("#nav").hidden = !["home", "vault", "settings", "listen", "story", "journal", "historians", "heir"].includes(name);
+  $("#nav").hidden = !["home", "vault", "settings", "listen", "story", "journal", "historians", "heir", "destinations", "further"].includes(name);
   window.scrollTo(0, 0);
   const h = $(`#view-${name} h1`);
   if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
@@ -57,7 +60,7 @@ document.addEventListener("click", (e) => {
   if (!go) return;
   stopListening();
   stopVoice();
-  ({ home: loadHome, vault: loadVault, settings: loadSettings, story: loadStory, journal: loadJournal, historians: loadHistorians })[go.dataset.go]?.();
+  ({ home: loadHome, vault: loadVault, settings: loadSettings, story: loadStory, journal: loadJournal, historians: loadHistorians, destinations: R.loadDestinations, further: R.loadFurther })[go.dataset.go]?.();
 });
 
 // The Sondage name in the corner always leads home, asking first if that would stop something.
@@ -76,6 +79,7 @@ $("#brand-home").addEventListener("click", async () => {
 });
 
 async function boot() {
+  R.init({ $, $$, esc, S, state, show, on, pad2, dayWord, longTime, sideSeconds, sidesCount, connectDropbox });
   state.config = await S.config.get();
   document.body.dataset.role = state.config.user?.role || "";
   $('#nav [data-go="vault"]').textContent = state.config.user?.role === "heir" ? "Recordings" : "My recordings";
@@ -107,6 +111,24 @@ async function boot() {
 }
 
 // ---------------------------------------------------------------- sign in
+//
+// A Speaker signs in once, with the setup code their Legacy Scholar gives them (on a
+// card, or read out on the phone). Nothing to remember afterwards. Helpers and staff
+// use their email and password under "For helpers".
+
+$("#pair-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("#pair-error");
+  err.hidden = true;
+  try {
+    await S.auth.pair({ serverUrl: $("#server-url").value, code: e.target.code.value });
+    e.target.code.value = "";
+    await boot();
+  } catch (ex) {
+    err.textContent = /fetch failed|ECONNREFUSED|ENOTFOUND/.test(ex.message) ? "We can't reach Sondage right now. Check that the internet is on, then try again." : ex.message;
+    err.hidden = false;
+  }
+});
 
 $("#signin-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -114,7 +136,7 @@ $("#signin-form").addEventListener("submit", async (e) => {
   const err = $("#signin-error");
   err.hidden = true;
   try {
-    await S.auth.signIn({ serverUrl: $("#server-url").value, email: f.email.value, password: f.password.value });
+    await S.auth.signIn({ serverUrl: $("#server-url").value || undefined, email: f.email.value, password: f.password.value });
     f.password.value = "";
     await boot();
   } catch (ex) {
@@ -347,7 +369,10 @@ async function loadHome() {
   const next = (state.me.interviews || []).find((iv) => iv.status !== "sealed");
   const done = (state.me.interviews || []).filter((iv) => iv.status === "sealed");
   const historian = callName(f.historian || next?.historian?.name) || "your historian";
-  if (firstVersion()) return renderFirstVersionHome(next, done);
+  if (firstVersion()) {
+    await R.renderHome();
+    return removeFinishedLinks();
+  }
 
   // The main thing to do now, with a photograph beside it.
   let feature;
@@ -434,62 +459,6 @@ async function loadHome() {
   const chooseLater = next && !f.historian
     ? `<article class="home-strip"><p><strong>Your historian.</strong> Choose the person you'd like to talk with.</p><button data-go="historians">Choose my historian</button></article>` : "";
   $("#home-card").innerHTML = feature + tiles + chooseLater;
-}
-
-// The first version's home: one Sitting, one button. Nothing else.
-async function renderFirstVersionHome(next, done) {
-  const storage = await S.storage.status().catch(() => ({}));
-  const folder = await S.folder.status().catch(() => ({}));
-  const where = folder.synced ? `In your ${folder.synced.label}` : `On this computer${storage.connected ? " and in your Dropbox" : ""}`;
-  const sides = sidesCount();
-  const sideLen = sideSeconds() >= 90 ? `${Math.round(sideSeconds() / 60)} minutes` : `${sideSeconds()} seconds`;
-  const format = sides > 1 ? `Like a cassette: ${sides === 2 ? "two" : sides} sides of ${sideLen}, with a short break between.` : "";
-  let card;
-  if (next) {
-    const d = next.scheduled_at ? new Date(next.scheduled_at) : null;
-    card = `
-      <section class="feature">
-        <div class="feature-text">
-          ${d ? `<div class="cal" aria-hidden="true"><span class="m">${esc(d.toLocaleDateString(undefined, { month: "short" }))}</span><span class="d">${d.getDate()}</span><span class="w">${esc(d.toLocaleDateString(undefined, { weekday: "short" }))}</span></div>` : ""}
-          <div>
-            <p class="label">Sitting ${pad2(next.sitting || next.part)}</p>
-            <p class="when">${d ? `${esc(dayWord(d))} at ${esc(longTime(next.scheduled_at))}` : "Whenever you're ready"}</p>
-            <p class="with">with ${esc(next.historian?.name || "your Scholar")}. ${next.media_type === "video" ? "You will see and hear each other." : "You will hear each other."} ${esc(format)}</p>
-            <button class="primary" data-join="${next.id}">Connect</button>
-          </div>
-        </div>
-      </section>`;
-  } else if (done.length) {
-    const last = done[done.length - 1];
-    card = `
-      <section class="feature">
-        <div class="feature-text"><div>
-          <p class="label">Sitting ${pad2(last.sitting || last.part)}</p>
-          <p class="when">It is saved.</p>
-          <p class="with">${where}. Held by you alone.</p>
-          <button data-reveal-vault>Show me where</button>
-        </div></div>
-      </section>`;
-  } else {
-    card = `
-      <section class="feature">
-        <div class="feature-text"><div>
-          <p class="label">Your Sittings</p>
-          <p class="when">Not scheduled yet</p>
-          <p class="with">Sondage will call you to pick a day.</p>
-        </div></div>
-      </section>`;
-  }
-  const pending = (await S.outbox.status().catch(() => [])).filter((i) => i.kind === "upload").length;
-  const space = storage.connected ? await dropboxRoom() : null;
-  let note = "";
-  if (space && space.sittings < 1) note = `<p class="problem">Your Dropbox is full. Your Sittings are still saved on this computer. Please ask your family or Sondage to add space to your Dropbox.</p>`;
-  else if (space && space.sittings < 2) note = `<p class="small">Your Dropbox has room for about one more Sitting. Please ask your family or Sondage to add space soon.</p>`;
-  else if (pending) note = `<p class="small">Still copying to your Dropbox. It will finish on its own when the internet is on.</p>`;
-  const check = await S.archive.lastCheck().catch(() => null);
-  if (check && !check.ok) note = `<p class="problem">A file in your archive has changed since it was saved. Please call Sondage; they can help you put it right from your other copy.</p>` + note;
-  $("#home-card").innerHTML = card + note + orderCards();
-  removeFinishedLinks();
 }
 
 // ---------------------------------------------------------------- a record, cassette or VHS tape
@@ -624,6 +593,21 @@ document.addEventListener("click", (e) => {
   // The first version has no checks before the call: one click, and they're talking.
   on("device_check") ? startCheck(iv) : joinRoom(iv);
 });
+// Recording on your own (a private addendum): Sondage numbers it, then the same
+// recorder, without a call.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-solo]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const { interview } = await S.api("POST", "/api/v1/addenda");
+    state.me.interviews = [...(state.me.interviews || []), interview];
+    joinRoom(interview, { solo: true });
+  } catch (ex) {
+    b.disabled = false;
+    $("#home-card").insertAdjacentHTML("afterbegin", `<p class="problem">${esc(ex.message)}</p>`);
+  }
+});
 
 // ---------------------------------------------------------------- before the interview
 
@@ -751,9 +735,12 @@ function voiceRing(stream, ringEl) {
 
 // ---------------------------------------------------------------- the cassette recorder (first version)
 //
-// A Sitting is made like a cassette (or an LP): Side A, a short pause, Side B, each up
-// to 22 minutes. The tape stops by itself at the end of a side (an "automatic stop").
-// Either person presses Record to turn the tape over, and Stop to finish early.
+// A recording is made like a cassette (or an LP): Side A, then Side B, each up to 22
+// minutes. Only the Speaker works the recorder: Record to start (nothing starts by
+// itself), Pause whenever they need, Record again to carry on with the time that was
+// left. There is no Stop: the tape stops by itself at the end of a side, and after the
+// last side the recording is filed away. The break between sides is a pause too. A
+// pause longer than ten minutes ends the cassette there, kept as an unfinished cassette.
 
 const sideLetter = (n) => String.fromCharCode(64 + (Number(n) || 1));
 const sideSeconds = () => Math.round((state.me?.sitting?.side_minutes || state.me?.sitting?.minutes || 60) * 60);
@@ -763,7 +750,8 @@ const mmss = (s) => {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
 
-// st: "idle" | "recording" | "break" | "done". left/total in seconds, for this side.
+const pauseLimit = () => Number(state.me?.sitting?.pause_limit_seconds) || 600;
+// st: "idle" | "recording" | "paused" | "break" | "done". left/total in seconds, for this side.
 function renderDeck({ st, side, left, total }) {
   const deck = $("#deck");
   deck.dataset.state = st;
@@ -783,9 +771,11 @@ function renderDeck({ st, side, left, total }) {
   deck.classList.toggle("ending", st === "recording" && left <= 60);
   $(".deck .key.rec").classList.toggle("down", st === "recording");
   $(".deck .key.play").classList.toggle("down", st === "recording");
-  $(".deck .key.pause").classList.toggle("down", st === "break");
-  $("#key-rec").disabled = st !== "break";
-  $("#key-stop").disabled = !(st === "recording" || st === "break");
+  $(".deck .key.pause").classList.toggle("down", st === "paused" || st === "break");
+  const room = state.room;
+  const linked = room?.solo || room?.channel?.readyState === "open";
+  $("#key-rec").disabled = !(["idle", "paused", "break"].includes(st) && linked);
+  $("#key-pause").disabled = st !== "recording";
 }
 // Turning the tape over: a quarter turn, the label changes sides, back again.
 function flipCassette(toSide) {
@@ -862,6 +852,7 @@ async function endSide() {
   room.endingSide = true;
   try {
     await stopOwnRecorders();
+    room.resume = null;
     sendControl(room.channel, { t: "side-end", side: room.side });
     if (room.side >= sidesCount()) {
       renderDeck({ st: "done", side: room.side, left: 0, total: sideSeconds() });
@@ -874,19 +865,75 @@ async function endSide() {
   }
 }
 function showBreak() {
+  showReady();
+}
+
+// Not recording, in the room: before the first Record, paused part-way through a side,
+// or between sides. The Record key waits for the Speaker.
+function showReady() {
   const room = state.room;
-  renderDeck({ st: "break", side: room.side, left: 0, total: sideSeconds() });
+  if (!room || room.recording || room.sealing) return;
+  if (!room.resume && !room.break && room.side >= sidesCount()) return endAndDeliver(); // every side done (after a restart)
+  const st = room.resume ? "paused" : room.break ? "break" : "idle";
+  const side = room.resume ? room.resume.side : room.break ? room.side : 1;
+  renderDeck({ st, side, left: room.resume ? room.resume.left : st === "break" ? 0 : sideSeconds(), total: sideSeconds() });
   $("#rec-banner").className = "rec-banner";
-  $("#rec-banner").textContent = `End of Side ${sideLetter(room.side)}`;
-  setStatus(`End of Side ${sideLetter(room.side)}. Take a short break, then press Record for Side ${sideLetter(room.side + 1)}.`);
-  $("#start-rec").textContent = `Record Side ${sideLetter(room.side + 1)}`;
+  $("#rec-banner").textContent = st === "idle" ? "Not recording yet" : st === "break" ? `End of Side ${sideLetter(room.side)}` : "Paused";
+  const who = room.solo ? "" : ` You are talking with ${room.iv.historian.name}.`;
+  setStatus(st === "idle" ? `Press Record when you're ready.${who}`
+    : st === "break" ? `End of Side ${sideLetter(room.side)}. Take a short break, then press Record for Side ${sideLetter(room.side + 1)}.`
+    : `Paused, with ${fmtClock(room.resume.left)} left on Side ${sideLetter(room.resume.side)}. Press Record to carry on.`);
+  $("#start-rec").textContent = st === "break" ? `Record Side ${sideLetter(room.side + 1)}` : "Record";
   $("#start-rec").hidden = false;
-  $("#end-rec").textContent = "Stop";
-  $("#end-rec").hidden = false;
+  $("#start-rec").disabled = !(room.solo || room.channel?.readyState === "open");
+  $("#pause-rec").hidden = true;
+  $("#end-rec").hidden = true;
+  // Once the tape has started, the way out is to finish the cassette (or let a pause run out).
+  $("#leave-room").hidden = st !== "idle";
+  if (st !== "idle") startPauseClock();
   window.onbeforeunload = null;
 }
 
-async function joinRoom(iv) {
+// A pause runs for at most ten minutes; then the cassette ends where it is.
+function startPauseClock() {
+  const room = state.room;
+  clearInterval(room.pauseTimer);
+  room.pauseT0 = Date.now();
+  const tick = () => {
+    if (state.room !== room || room.recording) return clearInterval(room.pauseTimer);
+    const left = pauseLimit() - (Date.now() - room.pauseT0) / 1000;
+    $("#pause-left").hidden = false;
+    $("#pause-left").textContent = left > 0 ? `If you don't press Record within ${fmtClock(left)}, the cassette ends here and is filed as it is.` : "Filing the cassette as it is…";
+    if (left <= 0) {
+      clearInterval(room.pauseTimer);
+      room.endedReason = "paused_too_long";
+      endAndDeliver();
+    }
+  };
+  tick();
+  room.pauseTimer = setInterval(tick, 500);
+}
+function stopPauseClock() {
+  clearInterval(state.room?.pauseTimer);
+  $("#pause-left").hidden = true;
+}
+
+async function pauseRecording() {
+  const room = state.room;
+  if (!room?.recording || room.endingSide || room.pausing) return;
+  room.pausing = true;
+  try {
+    const left = room.sideLeft();
+    await stopOwnRecorders();
+    room.resume = { side: room.side, left };
+    sendControl(room.channel, { t: "pause", side: room.side, remaining: left, limit: pauseLimit() });
+    showReady();
+  } finally {
+    room.pausing = false;
+  }
+}
+
+async function joinRoom(iv, opts = {}) {
   // The interviewer may have opened their page after this screen loaded: ask again.
   try {
     state.me = await S.api("GET", "/api/v1/me");
@@ -898,7 +945,8 @@ async function joinRoom(iv) {
     return;
   }
   show("room");
-  const video = iv.media_type === "video";
+  // The first version is audio only (Stephen: no video).
+  const video = iv.media_type === "video" && !firstVersion();
   const room = (state.room = {
     iv, video, recording: false, segments: 0, historianTracks: new Map(), sessionId: String(iv.id),
     sender: new ChunkSender({ shouldRetry: (m) => {
@@ -911,6 +959,12 @@ async function joinRoom(iv) {
     witnessed: [],
   });
   $("#stage").classList.toggle("audio-only", !video);
+  room.solo = !!opts.solo;
+  $(".room").classList.toggle("solo", room.solo);
+  $("#stage").dataset.solo = room.solo ? `${R.recordingWords(iv)}. Just you. Press Record when you're ready, and Pause whenever you need to.` : "";
+  $("#leave-room").hidden = false;
+  $("#pause-rec").hidden = true;
+  $("#pause-left").hidden = true;
   room.side = 0; // the side being recorded, or just finished (1 = Side A)
   room.break = false;
   room.sideTimes = [];
@@ -918,14 +972,14 @@ async function joinRoom(iv) {
   $(".room").classList.toggle("deck-on", firstVersion());
   $("#deck").hidden = !firstVersion();
   if (firstVersion()) {
-    $("#cassette-hand").textContent = `Sitting ${pad2(iv.sitting || iv.part)} · ${first(state.me.user.name)}`;
+    $("#cassette-hand").textContent = `${R.recordingWords(iv)} · ${first(state.me.user.name)}`;
     $("#cassette").classList.remove("flip");
     $("#deck").flipping = false;
     cassette().set({ label: $("#cassette-hand").textContent, side: "A", played: 0, running: false });
     renderDeck({ st: "idle", side: 1, left: sideSeconds(), total: sideSeconds() });
   }
-  $("#remote-name").textContent = iv.historian.name;
-  $("#remote-initials").textContent = initials(iv.historian.name);
+  $("#remote-name").textContent = iv.historian?.name || "";
+  $("#remote-initials").textContent = initials(iv.historian?.name || "");
   $("#local-initials").textContent = initials(state.me.user.name);
   $("#rec-banner").className = "rec-banner";
   $("#rec-banner").textContent = "Not recording yet";
@@ -933,7 +987,7 @@ async function joinRoom(iv) {
   $("#saved-line").hidden = true;
   $("#end-rec").hidden = true;
   $("#start-rec").hidden = true;
-  setStatus(`Waiting for ${iv.historian.name}…`);
+  setStatus(room.solo ? "Getting the recorder ready…" : `Waiting for ${iv.historian.name}…`);
 
   try {
     room.stream = await openRawMicrophone(state.check?.micId, { video, videoDeviceId: state.check?.camId });
@@ -968,6 +1022,12 @@ async function joinRoom(iv) {
         room.break = lastSide < sidesCount();
       }
     }
+  }
+
+  // Recording on your own: no call. The recorder is ready now.
+  if (room.solo) {
+    renderDeck({ st: "idle", side: 1, left: sideSeconds(), total: sideSeconds() });
+    return showReady();
   }
 
   room.receiver = new ChunkReceiver({
@@ -1007,21 +1067,16 @@ async function joinRoom(iv) {
       setStatus(room.recording || firstVersion() ? `You are talking with ${room.iv.historian.name}.` : `You are talking with ${room.iv.historian.name}. They will start the recording.`);
       sendControl(dc, { t: "fellow-state", recording: room.recording });
       if (room.recording) sendControl(dc, { t: "recording", on: true, nextSegment: room.segments + 1, side: room.side, remaining: room.sideLeft?.() });
-      else if (firstVersion() && room.side > 0) {
-        // Between sides (or both sides done): say so; the tape waits for a person.
-        sendControl(dc, { t: "break", side: room.side });
-        if (room.break) showBreak();
-        else {
-          setStatus("Both sides are recorded. Press Stop to save the Sitting.");
-          $("#end-rec").textContent = "Stop";
-          $("#end-rec").hidden = false;
-        }
+      // First version: nothing records until the Speaker presses Record.
+      else if (firstVersion() && !room.stopped && !room.sealing) {
+        if (room.break) sendControl(dc, { t: "break", side: room.side });
+        else if (room.resume) sendControl(dc, { t: "pause", side: room.resume.side, remaining: room.resume.left, limit: pauseLimit() });
+        else sendControl(dc, { t: "ready" });
+        showReady();
       }
-      // First version: Side A starts recording the moment you're connected.
-      else if (firstVersion() && !room.stopped && !room.sealing) startRecording("connected");
     },
     onState: (s) => {
-      if (s === "connected") setStatus(room.recording ? `You are talking with ${room.iv.historian.name}.` : `You are talking with ${room.iv.historian.name}. They will start the recording.`);
+      if (s === "connected" && !firstVersion()) setStatus(room.recording ? `You are talking with ${room.iv.historian.name}.` : `You are talking with ${room.iv.historian.name}. They will start the recording.`);
       else if (["disconnected", "failed", "channel-closed"].includes(s)) setStatus("The connection dropped. Reconnecting… Your recording is still safe.");
       else if (s === "left") setStatus(`${room.iv.historian.name} left the call.`);
     },
@@ -1052,17 +1107,23 @@ async function onHistorianControl(msg) {
     // (In the first version this app runs the tape, so it never follows here.)
     if (!firstVersion() && msg.recording && !room.recording && !room.stopped) await startRecording("historian");
   } else if (msg.t === "request-start") {
-    // The interviewer starts the recording (first version: turns the tape over).
-    if (!room.recording && !room.stopped && (!firstVersion() || room.break)) await startRecording("historian");
+    // The interviewer starts the recording. (First version: only the Speaker does.)
+    if (!firstVersion() && !room.recording && !room.stopped) await startRecording("historian");
   } else if (msg.t === "request-end") {
-    if (room.recording || (firstVersion() && room.side > 0)) endAndSeal();
+    if (!firstVersion() && room.recording) endAndSeal();
   }
 }
 
 async function startRecording(by) {
   const room = state.room;
-  if (!room?.channel || room.recording || room.sealing) return;
+  if ((!room?.channel && !room?.solo) || room.recording || room.sealing || room.pausing) return;
   if (firstVersion()) {
+    stopPauseClock();
+    // The first Record spends the recording's credit (the CLS paid for it when booking).
+    if (!room.startedReported) {
+      room.startedReported = true;
+      S.api("POST", `/api/v1/interviews/${room.iv.id}/started`).catch(() => {});
+    }
     const next = room.resume || { side: room.side + 1, left: sideSeconds() };
     if (next.side > sidesCount()) return;
     room.resume = null;
@@ -1127,6 +1188,7 @@ async function startRecording(by) {
       const left = room.sideLeft();
       $("#timer").textContent = fmtClock(Math.max(0, left));
       renderDeck({ st: "recording", side: room.side, left, total });
+      R.beepFor(room, left);
       if (left <= 0) endSide();
     };
     tick();
@@ -1137,15 +1199,23 @@ async function startRecording(by) {
   $("#rec-banner").className = "rec-banner on";
   $("#rec-banner").textContent = "Recording";
   const sideWords = firstVersion() && sidesCount() > 1 ? ` Side ${sideLetter(room.side)} is recording.` : "";
-  setStatus(room.voiceWarning || `You are talking with ${room.iv.historian.name}.${sideWords}`);
-  $("#end-rec").textContent = firstVersion() ? "Stop" : "Stop and save";
-  $("#end-rec").hidden = false;
+  setStatus(room.voiceWarning || (room.solo ? `Recording.${sideWords}` : `You are talking with ${room.iv.historian.name}.${sideWords}`));
   $("#start-rec").hidden = true;
+  if (firstVersion()) {
+    // No Stop and no Leave: Pause is the only key while the tape runs.
+    $("#end-rec").hidden = true;
+    $("#pause-rec").hidden = false;
+    $("#leave-room").hidden = true;
+  } else {
+    $("#end-rec").textContent = "Stop and save";
+    $("#end-rec").hidden = false;
+  }
   window.onbeforeunload = () => "Your interview is still recording.";
 }
 $("#start-rec").addEventListener("click", () => startRecording("fellow"));
 $("#key-rec").addEventListener("click", () => startRecording("fellow"));
-$("#key-stop").addEventListener("click", () => $("#end-rec").click());
+$("#key-pause").addEventListener("click", () => pauseRecording());
+$("#pause-rec").addEventListener("click", () => pauseRecording());
 
 // Live witnessing. The historian's page keeps these and checks the Fellow's tracks in
 // the manifest against them before co-signing, so the Fellow's side of the recording
@@ -1191,6 +1261,8 @@ async function stopOwnRecorders() {
 function teardownRoom() {
   const room = state.room;
   if (!room) return;
+  clearInterval(room.pauseTimer);
+  clearInterval(room.timer);
   try { room.call?.close(); } catch {}
   try { room.sub?.unsubscribe(); room.consumer?.disconnect(); } catch {}
   room.rings.forEach((c) => c?.close?.());
@@ -1348,21 +1420,35 @@ async function endAndSeal() {
   }
 }
 
-// ---------------------------------------------------------------- stop and deliver (first version)
+// ---------------------------------------------------------------- File Away (first version)
 //
-// Either person presses Stop. The Scholar's last pieces arrive, the two-channel
-// master and its Sitting record are filed on this computer, then copied to the
-// Senior Fellow's Dropbox and confirmed by email. The Scholar keeps no copy.
+// The last side ends (or a pause ran out). The Scholar's last pieces arrive; each side's
+// archival and record-ready files are filed in the Speaker's archive with the
+// recording's record; the archive is copied to every place on the Recording
+// destination; the Family Liaison can already see it there; Sondage is told (the
+// audio report goes to the Licensed Sound Professional) and the Speaker gets an email.
+// The Scholar keeps no copy.
 
-function deliverSteps(name, cloud) {
-  const who = callName(name) || "The Scholar";
+function deliverSteps({ name, solo, places, liaison }) {
+  const who = callName(name) || "your Legacy Scholar";
   return [
-    ["stop", "Stopping the recording", ""],
-    ["collect", `Getting ${who}'s side of the recording`, ""],
-    ["save", "Saving it on this computer", ""],
-    ["cloud", cloud ? `Putting it in your ${cloud} folder` : "Copying it to your Dropbox", ""],
+    ["arrived", solo ? "Your voice is all here" : `Both voices arrived: yours and ${who}'s`, ""],
+    ["save", "Filing it in your archive", ""],
+    ["copy", places > 1 ? `Copying it to your ${places - 1 === 1 ? "other place" : `${places - 1} other places`}` : "Copying it to your other places", ""],
+    ["liaison", liaison ? `Shared with ${liaison}, your Family Liaison` : "Shared with your Family Liaison", ""],
     ["email", "Sending you a confirming email", ""],
   ];
+}
+// Each side's first start and last end, from the room's start/pause times.
+function sideSpans(times) {
+  const by = new Map();
+  for (const t of times || []) {
+    const s = by.get(t.side) || { side: t.side, startedAt: t.startedAt, endedAt: t.endedAt };
+    if (t.startedAt < s.startedAt) s.startedAt = t.startedAt;
+    if (t.endedAt && (!s.endedAt || t.endedAt > s.endedAt)) s.endedAt = t.endedAt;
+    by.set(t.side, s);
+  }
+  return [...by.values()];
 }
 
 async function endAndDeliver() {
@@ -1370,32 +1456,37 @@ async function endAndDeliver() {
   if (!room || room.sealing) return;
   room.sealing = true;
   room.stopped = true;
-  const folder = await S.folder.status().catch(() => ({}));
+  stopPauseClock();
+  const dest = await R.destinations().catch(() => ({ places: [], liaison: null }));
+  const words = R.recordingWords(room.iv);
+  const unfinished = room.endedReason === "paused_too_long";
   show("seal");
-  $("#seal-title").textContent = "Saving your Sitting…";
+  $("#seal-title").textContent = unfinished ? "The pause ran out. Filing your cassette as it is…" : "Filing away…";
   $("#seal-lede").textContent = "Please keep this window open.";
-  $("#seal-steps").innerHTML = deliverSteps(room.iv.historian.name, folder.synced?.label).map(([id, label, say]) => `<li data-step="${id}" data-label="${esc(label)}"><span class="mark"></span><span>${esc(label)}<span class="say">${esc(say)}</span></span></li>`).join("");
+  $("#seal-steps").innerHTML = deliverSteps({ name: room.iv.historian?.name, solo: room.solo, places: dest.places.length, liaison: dest.liaison?.name }).map(([id, label, say]) => `<li data-step="${id}" data-label="${esc(label)}"><span class="mark"></span><span>${esc(label)}<span class="say">${esc(say)}</span></span></li>`).join("");
   $("#seal-tech").innerHTML = "";
   $("#seal-bar").style.width = "0%";
   for (const id of ["seal-nudge", "seal-error", "seal-home", "seal-stuck"]) $(`#${id}`).hidden = true;
   $("#seal-result").innerHTML = "";
+  const f = state.me.fellow || {};
+  const args = R.recordingArgs(room.iv);
+  const label = args.type === "season_episode" ? args.episode : `${args.type === "private_addendum" ? "addendum" : "voice-capsule"}-${pad2(args.number)}`;
+  $("#archive-scroll-inner").textContent = R.archiveText({ seasonKey: f.season?.key || "", label, sides: Math.max(1, room.side || 1), solo: room.solo, date: new Date(room.startedAt || Date.now()).toLocaleDateString("en-CA") });
+  $("#archive-scroll").hidden = false;
   // The cassette comes out of the recorder, goes into its case, the case's card is
   // written, and it goes on the stack: each when its step has really happened.
   stopSaveScene();
-  const sittingNo = room.iv.sitting || room.iv.part || 1;
   const fellowFirst = first(state.me.user.name);
   const shortDate = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   try {
     if (SaveScene.supported()) {
       $("#save-scene").hidden = false;
-      const earlier = (state.me.interviews || [])
-        .filter((iv) => iv.status === "sealed" && (iv.sitting || iv.part) !== sittingNo)
-        .map((iv) => `Sitting ${pad2(iv.sitting || iv.part)} · ${fellowFirst}`).slice(-4);
+      const earlier = (state.me.interviews || []).filter((iv) => iv.status === "sealed" && iv.id !== room.iv.id).map((iv) => `${R.recordingWords(iv)} · ${fellowFirst}`).slice(-4);
       saveScene = new SaveScene($("#save-scene"), {
-        label: `Sitting ${pad2(sittingNo)} · ${fellowFirst}`,
+        label: `${words} · ${fellowFirst}`,
         side: sideLetter(Math.max(1, room.side || 1)),
-        card: [`Sitting ${pad2(sittingNo)}`, `${state.me.user.name} with ${room.iv.historian.name}`, new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
-        spine: `Sitting ${pad2(sittingNo)} · ${fellowFirst} · ${shortDate}`,
+        card: [words, room.solo ? `${state.me.user.name}, on their own` : `${state.me.user.name} with ${room.iv.historian.name}`, new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })],
+        spine: `${words} · ${fellowFirst} · ${shortDate}`,
         earlier,
       });
     }
@@ -1404,17 +1495,15 @@ async function endAndDeliver() {
     stopSaveScene();
   }
   try {
-    step("stop", "active");
-    const endedAt = new Date().toISOString();
-    room.endedAt ||= endedAt;
+    step("arrived", "active");
+    room.endedAt ||= new Date().toISOString();
     if (room.recording) await stopOwnRecorders();
-    step("stop", "done", "");
     saveScene?.go("stop");
-
-    step("collect", "active");
     const waitingFor = () => [...room.historianTracks.values()].filter((t) => !t.ended).length;
-    if (room.historianTracks.size === 0 && room.channel?.readyState !== "open") {
-      step("collect", "done", "Nothing arrived from the Scholar's side. Your own voice is saved.");
+    if (room.solo) {
+      step("arrived", "done", "Every piece is saved on this computer.");
+    } else if (room.historianTracks.size === 0 && room.channel?.readyState !== "open") {
+      step("arrived", "done", "Nothing arrived from your Legacy Scholar's side. Your own voice is saved.");
     } else {
       await new Promise((resolve, reject) => {
         const t = setTimeout(() => reject(new Error(`${room.iv.historian.name}'s side of the recording didn't finish arriving.`)), 180000);
@@ -1427,70 +1516,70 @@ async function endAndDeliver() {
         const got = status.find((x) => x.id === id);
         if (!got || got.chunks !== claim.chunks || got.link !== claim.finalChain) throw new Error(`${trackLabel(id)} arrived incomplete (${got?.chunks ?? 0} of ${claim.chunks} pieces).`);
       }
-      step("collect", "done", "Every piece arrived.");
+      step("arrived", "done", "Every piece arrived, and was checked.");
     }
 
     step("save", "active");
-    const f = state.me.fellow || {};
-    const sitting = room.iv.sitting || room.iv.part || 1;
-    const result = await S.rec.deliver({ sessionId: room.sessionId, seasonKey: f.season?.key, sitting, startedAt: room.startedAt, endedAt: room.endedAt, interviewId: room.iv.id, sides: room.sideTimes, sideMinutes: state.me?.sitting?.side_minutes, people: { fellow: state.me.user.name, scholar: room.iv.historian.name } });
+    const result = await S.rec.deliver({
+      sessionId: room.sessionId, seasonKey: f.season?.key, ...args, startedAt: room.startedAt, endedAt: room.endedAt, interviewId: room.iv.id,
+      sides: sideSpans(room.sideTimes), sideMinutes: state.me?.sitting?.side_minutes, endedReason: room.endedReason || "completed", solo: room.solo,
+      people: { fellow: state.me.user.name, scholar: room.solo ? null : room.iv.historian.name },
+    });
     const secs = Math.round(result.durationSeconds);
     const length = secs < 60 ? `${secs} seconds` : `${Math.round(secs / 60)} minute${Math.round(secs / 60) === 1 ? "" : "s"}`;
     const sidesWord = result.sides.length > 1 ? `Sides ${result.sides.map((x) => sideLetter(x.side)).join(" and ")}` : `Side ${sideLetter(result.sides[0].side)}`;
-    step("save", "done", result.sync ? `In your ${result.sync.label} folder, on this computer.` : "In the vault folder on your desktop.",
+    step("save", "done", result.sync ? `In your ${result.sync.label} folder.` : "In your archive folder on this computer.",
       `Archive version ${result.version} · ` + result.files.join(" · ") + " · " + result.sides.map((x) => `${sideLetter(x.side)} SHA-512 ${x.sha512.slice(0, 16)}…`).join(" · "));
-    // Saved here, with its Sitting record: into the case, and the card written.
     saveScene?.go("label");
     // The Scholar's page can now discard its copy.
-    sendControl(room.channel, { t: "sealed", capsuleId: result.sides.map((x) => x.master).join(", "), manifestSha256: result.sides[0].sha512, delivered: true });
+    sendControl(room.channel, { t: "sealed", capsuleId: result.label, manifestSha256: result.sides[0].sha512, delivered: true });
 
-    // Cloud copy and email: tried now, and retried on their own if they can't finish.
-    const storage = await S.storage.status();
-    // No cloud set up at all: leave the step out rather than show a gap.
-    if (!storage.available && !storage.connected && !result.sync) $('#seal-steps li[data-step="cloud"]')?.remove();
-    step("cloud", "active", result.sync || storage.connected ? "" : "Dropbox isn't connected yet.");
-    step("email", "active");
+    // Every other place on the Recording destination (copied while filing), and Dropbox.
+    step("copy", "active");
     const results = await S.outbox.flush();
     const uploads = results.filter((r) => r.kind === "upload");
-    // A synced folder: the cloud company's own app uploads it from there, on its own.
-    const cloudOk = result.sync ? true : storage.connected && uploads.length > 0 && uploads.every((r) => r.ok);
-    const full = uploads.some((r) => r.full);
-    const after = cloudOk ? await dropboxRoom() : null;
-    const roomNote = after && after.sittings < 2 ? ` Room for about ${after.sittings} more Sitting${after.sittings === 1 ? "" : "s"}: please ask your family or Sondage to add space.` : "";
-    // A tick only for what actually happened; the rest is retried on its own.
-    step("cloud", cloudOk ? "done" : "waiting",
-      result.sync ? `The ${result.sync.label} app copies it to the cloud while this computer is on and online.`
-      : cloudOk ? `Arrived, and checked.${roomNote}`
-      : full ? "Your Dropbox is full. Your Sitting is safe on this computer, and will copy once there's more room."
-      : storage.connected ? "Not finished yet. It will finish on its own when the internet is on."
-      : "Not connected. Ask Sondage to help connect your Dropbox.");
-    // The cloud copy is there (or none is set up, so this computer's copy is the
-    // keeping copy): onto the stack.
-    if (cloudOk || (!storage.available && !storage.connected && !result.sync)) saveScene?.go("shelf");
+    const storage = await S.storage.status();
+    const copies = result.copies || [];
+    const dropboxOk = !storage.connected || (uploads.length > 0 && uploads.every((r) => r.ok));
+    const missed = copies.filter((c) => !c.ok);
+    const allOk = !missed.length && dropboxOk;
+    const placesDone = copies.filter((c) => c.ok).length + (storage.connected && dropboxOk ? 1 : 0);
+    step("copy", allOk ? "done" : "waiting",
+      allOk ? `${placesDone ? `Copied to ${placesDone} more place${placesDone === 1 ? "" : "s"}, and checked.` : "Saved."}${result.sync ? ` The ${result.sync.label} app copies it to the cloud.` : ""}`
+      : missed.length ? `${missed.map((m) => m.label).join(", ")}: ${missed[0].error} It will be copied next time.` : "Dropbox isn't finished yet. It will finish on its own when the internet is on.");
+    if (allOk) saveScene?.go("shelf");
+    const liaison = dest.liaison;
+    step("liaison", liaison?.shared_at ? "done" : "waiting", liaison?.shared_at ? `${liaison.name} can see it in your archive folder.` : "Your Legacy Scholar will share your archive folder with them.");
     const mail = results.find((r) => r.kind === "email");
     step("email", mail?.ok ? "done" : "waiting", mail?.ok ? "Sent." : "It will be sent when the internet is on.");
 
     setTimeout(teardownRoom, 1500);
-    $("#seal-title").textContent = "Your Sitting is saved.";
-    $("#seal-lede").textContent = `Sitting ${pad2(sitting)} · ${sidesWord} · ${length}. ${result.sync ? `In your ${result.sync.label}` : `On this computer${cloudOk ? " and in your Dropbox" : ""}`}. Held by you alone.`;
+    $("#archive-scroll").hidden = true;
+    $("#seal-title").textContent = unfinished ? "Filed away, as an unfinished cassette." : "Filed away.";
+    $("#seal-lede").textContent = `${words} · ${sidesWord} · ${length}. Kept in ${1 + copies.filter((c) => c.ok).length + (storage.connected && dropboxOk ? 1 : 0)} place${copies.length || storage.connected ? "s" : ""}. Held by you alone.`;
     $("#seal-bar").style.width = "100%";
     $("#seal-home").textContent = "Go to my home page";
     $("#seal-home").dataset.go = "home";
     $("#seal-home").hidden = false;
   } catch (ex) {
     room.sealing = false;
+    $("#archive-scroll").hidden = true;
     const active = $("#seal-steps li.active");
     if (active) active.className = "failed";
     $("#seal-title").textContent = "We need a little help";
-    $("#seal-lede").textContent = "Don't worry. Everything you said is still saved on this computer. Please call your Sondage helper.";
+    $("#seal-lede").textContent = "Don't worry. Everything you said is still saved on this computer. Please call your Legacy Scholar.";
     $("#seal-error").textContent = ex.message;
     $("#seal-error").hidden = false;
     $("#seal-stuck").hidden = false;
     console.error(ex);
   }
 }
+S.rec.onDeliver?.((m) => {
+  if (m.step === "saving") $('#seal-steps li[data-step="save"] .say')?.replaceChildren(`Side ${m.side}…`);
+  if (m.step === "copy") $('#seal-steps li[data-step="copy"] .say')?.replaceChildren(`To ${m.to}…`);
+});
 S.outbox.onProgress((m) => {
-  if (m.total && m.label === "recording") $('#seal-steps li[data-step="cloud"] .say')?.replaceChildren(`${Math.floor((m.done / m.total) * 100)}%`);
+  if (m.total && m.label === "recording") $('#seal-steps li[data-step="copy"] .say')?.replaceChildren(`${Math.floor((m.done / m.total) * 100)}%`);
 });
 
 // ---------------------------------------------------------------- where Sittings are kept (setup, first version)

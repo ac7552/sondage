@@ -29,6 +29,7 @@ async function launch(userDir, email, password) {
   await win.setViewportSize({ width: 1280, height: 900 }).catch(() => {});
   if (email) {
     await win.waitForSelector("#view-signin:not([hidden])");
+    if (!(await win.isVisible("#signin-form"))) await win.click("#signin-helpers summary");
     await win.fill('#signin-form [name="email"]', email);
     await win.fill('#signin-form [name="password"]', password);
     await win.click('#signin-form button[type="submit"]');

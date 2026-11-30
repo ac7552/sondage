@@ -30,6 +30,7 @@ win.on("pageerror", (e) => console.log("PAGEERROR", e.message));
 win.on("dialog", (d) => d.accept());
 await win.setViewportSize({ width: 1280, height: 860 }).catch(() => {});
 await win.waitForSelector("#view-signin:not([hidden])");
+await win.click("#signin-helpers summary");
 await win.fill('#signin-form [name="email"]', "eleanor@sondage.test");
 await win.fill('#signin-form [name="password"]', "sondage-demo-2026");
 await win.click('#signin-form button[type="submit"]');

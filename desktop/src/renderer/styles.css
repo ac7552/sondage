@@ -753,7 +753,7 @@ button.wide { width: 100%; }
 .deck[data-state="break"] .digits, .deck[data-state="idle"] .digits { filter: brightness(.85); }
 
 /* piano keys, standing up out of a slot in the plate */
-.deck-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 7px; margin: 0 -1px; padding: 8px 10px 0; border-radius: 0 0 9px 9px;
+.deck-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 7px; margin: 0 -1px; padding: 8px 10px 0; border-radius: 0 0 9px 9px;
   background: var(--alu); background-blend-mode: overlay, normal;
   box-shadow: 0 0 0 1px #0a0909, inset 1px 0 0 rgba(255,255,255,.5); }
 .key-col { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding-bottom: 12px; }
@@ -809,3 +809,50 @@ button.key:focus-visible { outline: 3px solid #1e3a8a; outline-offset: 3px; }
 
 /* Saving a Sitting: the cassette into its case and onto the stack */
 .save-scene { display: block; width: 100%; max-width: 860px; height: 300px; margin: 4px 0 6px; }
+
+/* ---------------------------------------------------------------- Resounder: the four moments */
+.code-input { font: 600 34px/1.2 var(--mono, ui-monospace, monospace); letter-spacing: .12em; text-transform: uppercase; }
+#signin-helpers { margin-top: 28px; }
+.deck[data-state="paused"] .key.pause { transform: translateY(6px); }
+.deck[data-state="paused"] .key.rec i, .deck[data-state="idle"] .key.rec i { background: #c3241a; animation: pulse 1.6s infinite; }
+.deck[data-state="paused"] .digits { animation: blink 1s steps(2, start) infinite; }
+@keyframes blink { to { visibility: hidden; } }
+.room.deck-on #pause-rec { grid-column: 1 / -1; font-size: 21px; min-height: 56px; }
+.pause-left { margin: 0; font-size: 19px; color: var(--accent); }
+.room.solo .stage { display: grid; place-items: center; }
+.room.solo .stage .tile { display: none; }
+.room.solo .stage::before { content: attr(data-solo); max-width: 22em; padding: 40px; font: 400 30px/1.4 var(--serif); color: var(--ink-2); text-align: center; }
+
+/* Recording destination: a checklist of places */
+.checklist { list-style: none; padding: 0; margin: 24px 0; }
+.checklist li { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--rule); font-size: 24px; }
+.checklist .mark { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; background: var(--paper-2); color: var(--muted); }
+.checklist .done .mark { background: var(--good); color: #fff; }
+.checklist .warn .mark { background: #b7791f; color: #fff; }
+.checklist .sub { display: block; font-size: 17px; color: var(--muted); }
+.checklist button { font-size: 17px; padding: 8px 14px; }
+.dest-gate { font-size: 19px; color: var(--accent); margin: 10px 0 0; }
+
+/* Home: the archive door, a stack of cassettes (one per recording), no playback */
+.archive-door { margin-top: 28px; padding: 26px 28px; border: 1px solid var(--rule); border-radius: 14px; background: linear-gradient(180deg, var(--paper), var(--paper-2)); }
+.archive-door h2 { margin: 0 0 4px; font-weight: 400; }
+.tape-stack { display: flex; flex-direction: column-reverse; gap: 3px; margin: 18px 0 6px; max-width: 520px; }
+.tape-spine { display: flex; justify-content: space-between; gap: 12px; padding: 9px 14px; border-radius: 3px; font: 600 15px/1.2 var(--sans, system-ui); letter-spacing: .04em;
+  background: linear-gradient(180deg, #2c2a26, #1a1917); color: #efe9dc; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 1px 0 rgba(0,0,0,.4); }
+.tape-spine .what { text-transform: uppercase; }
+.tape-spine .when { font-weight: 400; color: #bdb5a4; }
+.tape-spine.unfinished { background: linear-gradient(180deg, #4a3b2a, #2e251a); }
+.tape-spine .lsp { font-weight: 400; color: #9fd29f; }
+.solo-card { margin-top: 22px; }
+
+/* File Away: the archive's words scrolling by while it's filed */
+.archive-scroll { height: 150px; overflow: hidden; margin: 8px 0 22px; border: 1px solid var(--rule); border-radius: 10px; background: #1b1a17; color: #d8d1bf;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent); mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent); }
+.archive-scroll-inner { padding: 12px 18px; font: 14px/1.7 ui-monospace, Menlo, monospace; white-space: pre; animation: archive-roll 28s linear infinite; }
+@keyframes archive-roll { from { transform: translateY(150px); } to { transform: translateY(-100%); } }
+@media (prefers-reduced-motion: reduce) { .archive-scroll-inner { animation: none; } }
+
+/* Press Further */
+.partner { padding: 18px 0; border-bottom: 1px solid var(--rule); }
+.partner h3 { margin: 0 0 4px; font-weight: 400; font-size: 26px; }
+.partner p { margin: 0; font-size: 19px; color: var(--ink-2); }

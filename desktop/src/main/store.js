@@ -41,6 +41,8 @@ export function defaults() {
     // Where each Sitting is filed on this computer (Stephen's layout starts at vault/).
     archiveDir: process.env.SONDAGE_ARCHIVE_DIR || path.join(app.getPath("desktop"), "vault"),
     tsaUrl: process.env.SONDAGE_TSA_URL ?? "https://freetsa.org/tsr",
+    // Other places the archive is copied to (tests: SONDAGE_MIRRORS, separated by ":").
+    ...(process.env.SONDAGE_MIRRORS ? { mirrors: process.env.SONDAGE_MIRRORS.split(":").filter(Boolean).map((p) => ({ path: p, label: path.basename(path.dirname(p)) })) } : {}),
   };
 }
 

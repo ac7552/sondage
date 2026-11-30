@@ -251,6 +251,10 @@ async function onFellowControl(msg) {
   if (msg.t === "recording" && msg.on && !state.recording && !state.finished) await startRecording(msg.nextSegment || 1, msg);
   else if (msg.t === "side-end") await endSide(msg.side);
   else if (msg.t === "break" && !state.recording && !state.finished) showBreak(msg.side);
+  // First version: the Speaker paused. This page's recorder stops too, and carries on
+  // (as a new piece of the same side) when the Speaker presses Record again.
+  else if (msg.t === "pause") await pauseSide(msg);
+  else if (msg.t === "ready" && !state.recording && !state.finished) showSpeakerState("ready");
   else if (msg.t === "end") await finishRecording();
   else if (msg.t === "sealed") showDone(msg);
   else if (msg.t === "fellow-state") state.fellowRecording = msg.recording;
@@ -280,9 +284,48 @@ function recordWitness(msg) {
   saveState();
 }
 
+// What the Speaker's recorder is doing, shown here; in the first version only the Speaker
+// presses Record and Pause, and there is no Stop.
+function showSpeakerState(what, msg = {}) {
+  clearInterval(state.pauseTimer);
+  $("timer").classList.remove("ended");
+  if (what === "ready") {
+    $("rec-state").className = "rec-state";
+    $("rec-state").textContent = `Waiting for ${cfg.fellowName.split(" ")[0]} to press Record`;
+    return;
+  }
+  if (what === "paused") {
+    const left = Number(msg.remaining) || 0;
+    const until = Date.now() + (Number(msg.limit) || 600) * 1000;
+    $("timer").textContent = fmt(Math.max(0, left)).replace(/^00:/, "");
+    $("timer").classList.add("paused");
+    const tick = () => {
+      const s = Math.max(0, (until - Date.now()) / 1000);
+      $("rec-state").className = "rec-state";
+      $("rec-state").textContent = `Paused by ${cfg.fellowName.split(" ")[0]}. ${sideName(state.side)} carries on when they press Record; after ${fmt(s).replace(/^00:/, "")} more, the cassette ends here.`;
+    };
+    tick();
+    state.pauseTimer = setInterval(tick, 1000);
+  }
+}
+async function pauseSide(msg) {
+  if (state.recording) await closeSide();
+  state.side = Number(msg.side) || state.side || 1;
+  state.break = false;
+  showSpeakerState("paused", msg);
+}
+
 // The historian runs the recording; the Fellow's app does the saving.
 function updateControls() {
   const open = state.channel?.readyState === "open";
+  if (firstVersion) {
+    // Only the Speaker works the recorder.
+    $("h-start").hidden = true;
+    $("h-end").hidden = true;
+    const wait = $("h-wait");
+    if (wait) wait.hidden = true;
+    return;
+  }
   // First version: recording starts by itself when the Senior Fellow connects.
   // First version: recording starts by itself; the button only turns the tape over.
   const between = firstVersion && state.break && !state.finished;
@@ -332,6 +375,7 @@ function voiceRing(stream, ringEl) {
 }
 
 async function startRecording(segment, msg = {}) {
+  clearInterval(state.pauseTimer);
   state.recording = true;
   state.starting = false;
   state.break = false;
@@ -439,7 +483,7 @@ function showBreak(side) {
   $("timer").classList.remove("ended");
   $("timer").classList.add("paused");
   $("rec-state").className = "rec-state";
-  $("rec-state").textContent = state.break ? `End of ${sideName(state.side)}. A short pause — then ${sideName(state.side + 1)}.` : `End of ${sideName(state.side)}.`;
+  $("rec-state").textContent = state.break ? `End of ${sideName(state.side)}. ${firstVersion ? `${cfg.fellowName.split(" ")[0]} presses Record for ${sideName(state.side + 1)} after a short break.` : `A short pause — then ${sideName(state.side + 1)}.`}` : `End of ${sideName(state.side)}.`;
   updateControls();
 }
 
