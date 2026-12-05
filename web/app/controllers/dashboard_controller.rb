@@ -8,7 +8,8 @@ class DashboardController < ApplicationController
     when "producer"
       return redirect_to(producer_orders_path)
     when "lsp"
-      return redirect_to(lsp_reviews_path)
+      # Stephen: the Legacy Sound Producer works with the CLS and has no access to Studio.
+      return render(plain: "The Legacy Sound Producer works with Certified Legacy Scholars outside Sondage Studio.")
     when "heir"
       @claims = current_user.inheritance_claims.includes(fellow: :user)
       render :heir

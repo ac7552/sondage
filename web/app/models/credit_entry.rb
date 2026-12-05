@@ -1,9 +1,9 @@
-# One line of a CLS's credit ledger. A recording reserves a credit when it's booked and
-# spends it when the Speaker first presses Record; cancelling before then releases it.
-# Each private addendum the CLS allows reserves one credit too. Credits are bought
-# through Stripe Checkout, or granted by Sondage.
+# One line of a CLS's cassette ledger (a credit is a cassette). Cassettes are bought
+# through Stripe Checkout or granted by Sondage, and leave the ledger when the CLS
+# issues one to a Speaker.
 class CreditEntry < ApplicationRecord
-  KINDS = %w[purchase grant reserve release spend].freeze
+  # Studio: purchase (Stripe) or grant (Sondage) adds cassettes; issue hands one to a Speaker.
+  KINDS = %w[purchase grant issue reserve release spend].freeze
   belongs_to :user
   belongs_to :meeting, optional: true
   belongs_to :created_by, class_name: "User", optional: true
@@ -18,6 +18,6 @@ class CreditEntry < ApplicationRecord
   def self.balance_for(user) = where(user:).sum(:amount)
 
   def label
-    { "purchase" => "Bought", "grant" => "Granted by Sondage", "reserve" => "Reserved", "release" => "Released", "spend" => "Used" }[kind]
+    { "purchase" => "Bought", "grant" => "Granted by Sondage", "issue" => "Issued to a Speaker", "reserve" => "Reserved", "release" => "Released", "spend" => "Used" }[kind]
   end
 end

@@ -47,6 +47,7 @@ class Fellow < ApplicationRecord
   end
 
   def deceased? = deceased_at.present?
+  has_many :cassettes, dependent: :restrict_with_error
 
   # Resounder: the Family Liaison can see the archive folder (the CLS shares it and says so).
   def liaison = liaison_name.present? ? { name: liaison_name, relationship: liaison_relationship, shared_at: liaison_shared_at&.iso8601 } : nil

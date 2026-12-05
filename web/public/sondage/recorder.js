@@ -14,6 +14,9 @@ export const RAW_AUDIO_CONSTRAINTS = {
   autoGainControl: false,
   voiceIsolation: false, // newer Chromium; ignored where unsupported
   channelCount: 1,
+  // Sondage Studio keeps everything at 48 kHz; ask the microphone for it. A device that
+  // can't is recorded at its own rate and converted when the recording is filed.
+  sampleRate: { ideal: 48000 },
 };
 
 export async function openRawMicrophone(deviceId, { video = false, videoDeviceId } = {}) {

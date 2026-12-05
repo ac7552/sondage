@@ -15,27 +15,11 @@ Rails.application.routes.draw do
     end
   end
 
-  # Resounder: the Certified Legacy Scholar's practice.
-  namespace :practice do
-    root "speakers#index"
-    resources :speakers, only: %i[index new create show update] do
-      member do
-        post :setup_code
-        patch :liaison_shared
-      end
-      resources :recordings, only: %i[new create edit update destroy]
-    end
-    resources :credits, only: :index do
-      collection do
-        post :checkout
-        get :done
-      end
-    end
-  end
   post "stripe/webhook" => "stripe_webhooks#create", as: :stripe_webhook
 
-  # Resounder: the Licensed Sound Professional's reviews.
-  resources :lsp_reviews, path: "lsp", only: %i[index show update]
+  # Sondage Studio: the CLS's interview window signs in here; Stripe returns here.
+  get "studio/enter" => "studio#enter", as: :studio_enter
+  get "studio/paid" => "studio#paid", as: :studio_paid
 
   resources :fellows, only: :show do
     patch :stage, on: :member
@@ -126,11 +110,21 @@ Rails.application.routes.draw do
       end
       post "interviews/:id/capsule" => "capsules#create", as: :interview_capsule
       post "interviews/:id/sitting" => "sittings#create", as: :interview_sitting
-      post "interviews/:id/started" => "recordings#started", as: :interview_started
-      post "interviews/:id/report" => "recordings#report", as: :interview_report
-      post "interviews/:id/lsp_filed" => "recordings#lsp_filed", as: :interview_lsp_filed
       post "pair" => "pairings#create", as: :pair
-      post "addenda" => "addenda#create", as: :addenda
+      # Sondage Studio
+      get "studio" => "studio#show"
+      post "speakers" => "speakers#create"
+      post "speakers/:id/setup_code" => "speakers#setup_code"
+      post "appointments" => "appointments#create"
+      delete "appointments/:id" => "appointments#destroy"
+      post "cassettes/checkout" => "cassettes#checkout"
+      post "cassettes" => "cassettes#create"
+      get "cassettes/:id/metadata" => "cassettes#metadata"
+      patch "cassettes/:id/metadata" => "cassettes#metadata_update"
+      get "cassettes/:id/technical_manifest" => "cassettes#technical_manifest"
+      post "cassettes/:id/started" => "cassettes#started"
+      post "cassettes/:id/filed" => "cassettes#filed"
+      post "web_login" => "web_logins#create"
       post "orders/:id/problem" => "orders#problem", as: :order_problem
       post "orders/:id/files" => "orders#files", as: :order_files
       post "orders/:id/link_removed" => "orders#link_removed", as: :order_link_removed

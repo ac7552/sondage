@@ -1,31 +1,42 @@
 require "net/http"
 require "openssl"
 
-# Stripe Checkout for recording credits, over plain HTTPS (no gem). A Checkout Session
-# for N credits of one Price; Stripe's webhook says when it's paid. Only the session's
-# id and amount are kept; card details never touch Sondage.
+# Stripe Checkout for cassettes, over plain HTTPS (no gem): $50 each, or $400 for ten
+# (Stephen). A Checkout Session priced inline; Stripe's webhook says when it's paid.
+# Only the session's id and the number of cassettes are kept; card details never touch
+# Sondage.
 module StripeCheckout
   API = URI("https://api.stripe.com/v1/checkout/sessions")
   TOLERANCE = 5.minutes
 
   class Error < StandardError; end
 
-  def self.configured? = Rails.configuration.x.stripe_secret_key.present? && Rails.configuration.x.stripe_price_id.present?
+  def self.configured? = Rails.configuration.x.stripe_secret_key.present?
 
   # Returns the URL to send the CLS to.
   def self.create_session(user:, credits:, success_url:, cancel_url:)
-    raise Error, "Buying credits online isn't set up yet. Please ask Sondage." unless configured?
-    form = {
-      "mode" => "payment",
-      "line_items[0][price]" => Rails.configuration.x.stripe_price_id,
-      "line_items[0][quantity]" => credits.to_i.to_s,
+    raise Error, "Buying cassettes online isn't set up yet. Please ask Sondage." unless configured?
+    credits = credits.to_i
+    raise Error, "Choose between 1 and 100 cassettes." unless credits.between?(1, 100)
+    tens, ones = credits.divmod(10)
+    items = []
+    items << [ "Ten Sondage cassettes", Cassette::TEN_PRICE_CENTS, tens ] if tens.positive?
+    items << [ "One Sondage cassette", Cassette::PRICE_CENTS, ones ] if ones.positive?
+    form = { "mode" => "payment" }
+    items.each_with_index do |(name, cents, qty), i|
+      form["line_items[#{i}][price_data][currency]"] = "usd"
+      form["line_items[#{i}][price_data][unit_amount]"] = cents.to_s
+      form["line_items[#{i}][price_data][product_data][name]"] = name
+      form["line_items[#{i}][quantity]"] = qty.to_s
+    end
+    form.merge!(
       "client_reference_id" => user.id.to_s,
       "customer_email" => user.email,
       "metadata[user_id]" => user.id.to_s,
       "metadata[credits]" => credits.to_i.to_s,
       "success_url" => success_url,
       "cancel_url" => cancel_url
-    }
+    )
     req = Net::HTTP::Post.new(API)
     req.basic_auth(Rails.configuration.x.stripe_secret_key, "")
     req.set_form_data(form)
