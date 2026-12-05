@@ -22,7 +22,10 @@ const isInventory = (f) => /^inventory\.json(\.sha512)?$/.test(path.basename(f))
 
 // from, to: storage roots (…/sondage-archive). id: the object (the Season key).
 export async function mirrorObject({ from, to, id }) {
-  if (!fs.existsSync(path.dirname(to))) throw new Error(`${path.dirname(to)} isn't reachable (is the drive plugged in?).`);
+  // to: …/sondage-archive/aip inside a destination folder, which must be there.
+  const place = path.dirname(path.dirname(to));
+  if (!fs.existsSync(place)) throw new Error(`${place} isn't reachable (is the drive plugged in?).`);
+  await fsp.mkdir(path.dirname(to), { recursive: true });
   await ensureStorageRoot(to);
   const src = path.join(from, id);
   const dest = path.join(to, id);

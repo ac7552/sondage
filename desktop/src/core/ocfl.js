@@ -51,7 +51,7 @@ export async function ensureStorageRoot(root) {
   if (!fs.existsSync(decl)) await writeDurable(decl, "ocfl_1.1\n");
   const layout = path.join(root, "ocfl_layout.json");
   if (!fs.existsSync(layout)) {
-    await writeDurable(layout, JSON.stringify({ extension: "0002-flat-direct-storage-layout", description: "Each object's directory is named with its identifier: the Season key, e.g. 2027-ruiz-eleanor." }, null, 2) + "\n");
+    await writeDurable(layout, JSON.stringify({ extension: "0002-flat-direct-storage-layout", description: "Each object's directory is named with its identifier, e.g. 2027-ruiz-eleanor_capsule." }, null, 2) + "\n");
   }
 }
 
@@ -109,7 +109,7 @@ async function writeInventory(objectDir, inv, version) {
 
 // The object for `id` under the storage root, made if new (or adopted if it predates OCFL).
 export async function openObject(root, id) {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error(`Not an archive identifier: ${id}`);
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) throw new Error(`Not an archive identifier: ${id}`);
   await ensureStorageRoot(root);
   const dir = path.join(root, id);
   let inv = await readInventory(dir);

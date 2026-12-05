@@ -76,3 +76,20 @@ export function syncedBy(dir, folders, path = nodePath) {
 }
 
 export const labelFor = (kind) => LABELS[kind] || "the cloud";
+
+// What kind of storage a folder is on: "cloud" (a folder a cloud app keeps in step),
+// "drive" (an external or removable drive) or "computer" (this computer's own disk).
+// Stephen: destinations must cover at least two kinds.
+export function storageKind(dir, folders = [], platform = process.platform) {
+  if (!dir) return "computer";
+  if (syncedBy(dir, folders)) return "cloud";
+  const p = String(dir);
+  if (platform === "darwin" && /^\/Volumes\/[^/]+/.test(p)) return "drive";
+  if (platform === "linux" && /^\/(media|mnt|run\/media)\/[^/]+/.test(p)) return "drive";
+  if (platform === "win32") {
+    const sys = (process.env.SystemDrive || "C:").toUpperCase();
+    const drive = (p.match(/^([a-z]:)/i) || [])[1];
+    if ((drive && drive.toUpperCase() !== sys) || /^\\\\/.test(p)) return "drive";
+  }
+  return "computer";
+}

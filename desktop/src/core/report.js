@@ -1,18 +1,17 @@
-// The audio report: what a Licensed Sound Professional reviews to confirm a recording
-// is fit to keep. (Our recommendation: the LSP reviews this evidence, and listens to
-// any stretch it flags, rather than listening to all 44 minutes of every recording.)
+// The audio report: filed in 03-records with every recording, so the Legacy Sound
+// Producer (LSP) has evidence to audit if they ever need to. Stephen: the LSP sets up
+// the conditions for an ideal recording and ideally never needs to open the data.
 //
-// For each side of the archival file it checks:
-//   format      — 32-bit float, the rate recorded, one voice per channel
+// For each side of the raw file it checks:
+//   format      — Broadcast WAVE, 24-bit PCM, 48 kHz, one voice per channel
 //   processing  — that echo cancellation, noise suppression and automatic gain were off
 //   continuity  — every 10-second piece arrived, in order, none missing
 //   level       — peak and RMS per voice, how many samples clipped, long silences
-//   spectrum    — how much energy is above 10 kHz, compared with the voice band (100 Hz–4 kHz). Compressed
-//                 audio (a call, an MP3) has almost none; an uncompressed voice has some.
+//   spectrum    — how much energy is above 10 kHz, compared with the voice band (100 Hz–4 kHz).
+//                 Compressed audio (a call, an MP3) has almost none; an uncompressed voice has some.
 // Each check is "ok", "look" (worth a listen) or "problem".
 
-import fsp from "node:fs/promises";
-import { parseWavHeader } from "./wav.js";
+import { eachWavBlock } from "./wav.js";
 
 const BLOCK = 48000;
 
@@ -48,69 +47,60 @@ const db = (v) => (v > 0 ? +(20 * Math.log10(v)).toFixed(1) : -Infinity);
 
 // Facts about one channel of one side.
 async function channelFacts(file) {
-  const fh = await fsp.open(file, "r");
-  try {
-    const head = Buffer.alloc(256);
-    await fh.read(head, 0, 256, 0);
-    const h = parseWavHeader(head);
-    const ch = h.channels;
-    const frames = h.dataBytes / (4 * ch);
-    const per = Array.from({ length: ch }, () => ({ peak: 0, sumSq: 0, clipped: 0, silentRun: 0, longestSilence: 0, hf: 0, mid: 0, voiced: 0 }));
-    const N = 4096;
-    const binHz = h.sampleRate / N;
-    const buf = Buffer.alloc(BLOCK * 4 * ch);
-    for (let done = 0; done < frames; done += BLOCK) {
-      const n = Math.min(BLOCK, frames - done);
-      await fh.read(buf, 0, n * 4 * ch, h.dataOffset + done * 4 * ch);
-      const s = new Float32Array(buf.buffer, buf.byteOffset, n * ch);
+  let per = null, ch = 0, binHz = 0;
+  const N = 4096;
+  const h = await eachWavBlock(file, (s, n, h) => {
+    if (!per) {
+      ch = h.channels;
+      binHz = h.sampleRate / N;
+      per = Array.from({ length: ch }, () => ({ peak: 0, sumSq: 0, clipped: 0, silentRun: 0, longestSilence: 0, hf: 0, mid: 0, voiced: 0 }));
+    }
       for (let c = 0; c < ch; c++) {
-        const f = per[c];
-        const x = new Float32Array(n);
-        for (let i = 0; i < n; i++) {
-          const v = s[i * ch + c];
-          x[i] = v;
-          const a = Math.abs(v);
-          if (a > f.peak) f.peak = a;
-          if (a >= 0.999) f.clipped++;
-          f.sumSq += v * v;
-          if (a < 0.0005) { f.silentRun++; if (f.silentRun > f.longestSilence) f.longestSilence = f.silentRun; } else f.silentRun = 0;
-        }
-        // one spectrum per second, from where the voice is (skip near-silence)
-        if (n >= N) {
-          const w = x.subarray(0, N);
-          let e = 0;
-          for (let i = 0; i < N; i++) e += w[i] * w[i];
-          if (e / N > 1e-6) {
-            const win = new Float32Array(N);
-            for (let i = 0; i < N; i++) win[i] = w[i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)));
-            const p = fftPower(win);
-            for (let k = 0; k < p.length; k++) {
-              const hz = k * binHz;
-              if (hz >= 100 && hz < 4000) f.mid += p[k];
-              else if (hz >= 10000 && hz < Math.min(16000, h.sampleRate / 2)) f.hf += p[k];
-            }
-            f.voiced++;
+      const f = per[c];
+      const x = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const v = s[i * ch + c];
+        x[i] = v;
+        const a = Math.abs(v);
+        if (a > f.peak) f.peak = a;
+        if (a >= 0.999) f.clipped++;
+        f.sumSq += v * v;
+        if (a < 0.0005) { f.silentRun++; if (f.silentRun > f.longestSilence) f.longestSilence = f.silentRun; } else f.silentRun = 0;
+      }
+      // one spectrum per second, from where the voice is (skip near-silence)
+      if (n >= N) {
+        const w = x.subarray(0, N);
+        let e = 0;
+        for (let i = 0; i < N; i++) e += w[i] * w[i];
+        if (e / N > 1e-6) {
+          const win = new Float32Array(N);
+          for (let i = 0; i < N; i++) win[i] = w[i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)));
+          const p = fftPower(win);
+          for (let k = 0; k < p.length; k++) {
+            const hz = k * binHz;
+            if (hz >= 100 && hz < 4000) f.mid += p[k];
+            else if (hz >= 10000 && hz < Math.min(16000, h.sampleRate / 2)) f.hf += p[k];
           }
+          f.voiced++;
         }
       }
     }
-    return {
-      sampleRate: h.sampleRate,
-      format: h.format,
-      bits: h.bitsPerSample,
-      channels: ch,
-      seconds: +(frames / h.sampleRate).toFixed(3),
-      per: per.map((f) => ({
-        peak_dbfs: db(f.peak),
-        rms_dbfs: db(Math.sqrt(f.sumSq / Math.max(1, frames))),
-        clipped_samples: f.clipped,
-        longest_silence_seconds: +(f.longestSilence / h.sampleRate).toFixed(1),
-        hf_ratio_db: f.voiced && f.mid > 0 ? +(10 * Math.log10(Math.max(f.hf, 1e-30) / f.mid)).toFixed(1) : null,
-      })),
-    };
-  } finally {
-    await fh.close();
-  }
+      }, BLOCK);
+  const frames = h.frames;
+  return {
+    sampleRate: h.sampleRate,
+    format: h.format,
+    bits: h.bitsPerSample,
+    channels: h.channels,
+    seconds: +(frames / h.sampleRate).toFixed(3),
+    per: (per || []).map((f) => ({
+      peak_dbfs: db(f.peak),
+      rms_dbfs: db(Math.sqrt(f.sumSq / Math.max(1, frames))),
+      clipped_samples: f.clipped,
+      longest_silence_seconds: +(f.longestSilence / h.sampleRate).toFixed(1),
+      hf_ratio_db: f.voiced && f.mid > 0 ? +(10 * Math.log10(Math.max(f.hf, 1e-30) / f.mid)).toFixed(1) : null,
+    })),
+  };
 }
 
 const verdict = (checks) => (checks.some((c) => c.status === "problem") ? "problem" : checks.some((c) => c.status === "look") ? "look" : "ok");
@@ -121,9 +111,9 @@ export async function audioReport({ label, sides, solo = false, madeAt = new Dat
   const out = [];
   for (const s of sides) {
     const f = await channelFacts(s.file);
-    const who = solo ? ["Speaker"] : ["Speaker", "Scholar"];
+    const who = solo ? ["Speaker"] : ["Speaker", "CLS"];
     const checks = [];
-    const formatOk = f.format === 3 && f.bits === 32 && f.channels === who.length && f.sampleRate >= 44100;
+    const formatOk = f.format === 1 && f.bits === 24 && f.channels === who.length && f.sampleRate === 48000;
     checks.push({ check: "format", status: formatOk ? "ok" : "problem", says: `${f.bits}-bit ${f.format === 3 ? "float" : "PCM"}, ${f.sampleRate} Hz, ${f.channels} channel${f.channels > 1 ? "s" : ""}` });
 
     const processing = (s.tracks || []).map((t) => t.info?.processing).filter(Boolean);

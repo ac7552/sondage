@@ -16,15 +16,12 @@ import { Decrypter, generateX25519Identity, identityToRecipient } from "age-encr
 import os from "node:os";
 import { openAndVerify, readReceipt, checkAgainstReceipt, expectedFromReceipt } from "../core/verify.js";
 import { certificateHtml } from "../core/certificate.js";
-import { sittingNames, recordingLabel, groupSides, writeMaster, sittingRecord, fileSitting, fileConfirmation } from "../core/sitting.js";
+import { sittingNames, objectId, personSlug, normalType, groupSides, writeSide, bextFor, sittingRecord, makeBag, ingestBag, sha512File, RATE } from "../core/sitting.js";
 import { audioReport } from "../core/report.js";
 import { mirrorObject } from "../core/mirror.js";
-import { detectSyncFolders, syncedBy as syncedFolder } from "../core/syncfolders.js";
-import { buildOrderPackage, pressMix } from "../core/producer.js";
-import { premisXml, aboutText } from "../core/premis.js";
-import { locate, verifyObject, listObjects } from "../core/ocfl.js";
-import { Dropbox, startAuthorization, exchangeCode, REDIRECT_PORT, sittingsThatFit, VIDEO_MBPS } from "../core/dropbox.js";
-import http from "node:http";
+import { detectSyncFolders, syncedBy as syncedFolder, storageKind } from "../core/syncfolders.js";
+import { premisXml, sondageManifest } from "../core/premis.js";
+import { verifyObject, listObjects } from "../core/ocfl.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -56,7 +53,7 @@ function createWindow() {
     height: 860,
     minWidth: 960,
     minHeight: 680,
-    title: "Sondage",
+    title: "Sondage Studio",
     backgroundColor: "#f6f3ec",
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
@@ -445,132 +442,180 @@ handle("rec:seal", async ({ sessionId, historianSignature, historianPublicKey })
   return result;
 });
 
-// ---------------------------------------------------------------- a recording, first version
+// ---------------------------------------------------------------- File Away
 //
-// When a recording ends (the Speaker's cassette is full, or they paused too long): for
-// each side, build the archival file (raw, one voice per channel) and the record-ready
-// file (both voices centred, 44.1 kHz 24-bit); file them as a new version of the
-// Speaker's archive with the recording's record and its preservation record. Then copy
-// the archive to every other destination, send the audio report for the LSP, and queue
-// the confirmation email. Each step is reported to the window as it happens.
+// When the recorder stops (at 44 minutes, or the Speaker pressed Stop and chose to
+// file): each side becomes a raw file and a working mix (Broadcast WAVE, 24-bit,
+// 48 kHz); the CLS's metadata and technical manifest come down from Sondage; the
+// records are written; everything goes into a BagIt bag in sip/, then into the
+// Speaker's archive (aip/) as a new version of its object. Then a copy goes to every
+// other destination, and each is checked file by file (SHA-512). Only when every
+// destination passes does Studio say it's saved, and clear its staging. Each step is
+// reported to the window as it happens.
 
 const deliverProgress = (msg) => BrowserWindow.getAllWindows()[0]?.webContents.send("deliver:progress", msg);
+const aipOf = (root) => path.join(root, "sondage-archive", "aip");
+const sipOf = (root) => path.join(root, "sondage-archive", "sip");
 
-// sides: [{ side, startedAt, endedAt }] from the room, for the times in the record.
-handle("rec:deliver", async ({ sessionId, seasonKey, type = "voice_capsule", number = 1, episode = null, sitting, startedAt, endedAt, interviewId, sides: times = [], sideMinutes, people = {}, endedReason = "completed", solo = false }) => {
+// What the CLS entered for this cassette (Establish Metadata), and their PDF.
+async function cassetteMetadata(cassetteId) {
+  const meta = await api("GET", `/api/v1/cassettes/${cassetteId}/metadata`);
+  let pdf = null;
+  if (meta.technical_manifest) {
+    const res = await fetch(`${store.config().serverUrl}/api/v1/cassettes/${cassetteId}/technical_manifest`, { headers: { Authorization: `Bearer ${store.readSecret("auth")?.token}` } });
+    if (res.ok) pdf = Buffer.from(await res.arrayBuffer());
+  }
+  return { meta, pdf };
+}
+
+// cassette: { id, type: "capsule"|"season"|"solo", episode, sitting }
+// person: { surname, given } (the Speaker's names, for the file names)
+// sides: [{ side, startedAt, endedAt }] from the recorder; pauses: [{ side, from, to, how }]
+handle("rec:file", async ({ sessionId, cassette, person, startedAt, endedAt, sides: times = [], pauses = [], people = {}, endedReason = "completed" }) => {
   const s = await rec(String(sessionId));
-  const label = recordingLabel({ type, number: number || sitting || 1, episode });
-  const names = sittingNames({ seasonKey, label, date: startedAt });
+  const type = normalType(cassette.type);
+  const solo = type === "solo";
+  const root = store.config().archiveDir;
+  const object = await objectId({ aipRoot: aipOf(root), person: personSlug(person), type, date: startedAt });
+  const names = sittingNames({ object, type, episode: cassette.episode, sitting: cassette.sitting, date: startedAt });
   const groups = groupSides(s.state.tracks).filter((g) => g.fellowAudio.length);
   if (!groups.length) throw new Error("Nothing was recorded on this computer.");
   deliverProgress({ step: "arrived", sides: groups.length, scholar: groups.some((g) => g.scholarAudio.length) });
-  const chunkFile = (t, c) => s.chunkPath(t.id, c.index);
-  const files = [];
+
+  const work = path.join(s.dir, "filing");
+  await fsp.mkdir(work, { recursive: true });
+  const files = []; // { src, logical, sha512, bytes, side, what }
   const sides = [];
   for (const g of groups) {
     const L = String.fromCharCode(64 + g.side);
     deliverProgress({ step: "saving", side: L });
-    const archivalName = names.archival(g.side);
-    const archivalTmp = path.join(s.dir, path.basename(archivalName));
-    const master = await writeMaster({ fellowTracks: g.fellowAudio, scholarTracks: solo ? [] : g.scholarAudio, chunkFile, outFile: archivalTmp, mono: solo });
-    files.push({ src: archivalTmp, name: archivalName, sha512: master.sha512, bytes: (await fsp.stat(archivalTmp)).size, side: g.side, kind: "archival", what: solo ? `Side ${L}, archival: the Speaker alone, exactly as recorded` : `Side ${L}, archival: channel 1 (left) the Speaker, channel 2 (right) the Scholar, exactly as recorded` });
-    const readyName = names.recordReady(g.side);
-    const readyTmp = path.join(s.dir, readyName);
-    const ready = await pressMix(archivalTmp, readyTmp);
-    files.push({ src: readyTmp, name: readyName, sha512: ready.sha512, bytes: ready.bytes, side: g.side, kind: "record-ready", what: `Side ${L}, record-ready: both voices centred, ${ready.sampleRate} Hz 24-bit, loudest moment at -1 dBFS` });
+    const rawFile = path.join(work, names.raw(g.side));
+    const mixFile = path.join(work, names.mix(g.side));
+    const facts = await writeSide({
+      fellowTracks: g.fellowAudio, scholarTracks: g.scholarAudio, solo, chunkFile: (t, c) => s.chunkPath(t.id, c.index), rawFile, mixFile,
+      bext: bextFor({ names, sideNumber: g.side, startedAt, people: { speaker: people.fellow || "the Speaker", cls: people.scholar || "the CLS" }, solo }),
+    });
+    files.push({ src: rawFile, logical: names.raw(g.side), name: path.basename(rawFile), sha512: facts.raw.sha512, bytes: facts.raw.bytes, side: g.side, what: solo ? `Side ${L}, raw: the Speaker alone, as recorded` : `Side ${L}, raw: left the Speaker, right the CLS, as recorded` });
+    files.push({ src: mixFile, logical: names.mix(g.side), name: path.basename(mixFile), sha512: facts.mix.sha512, bytes: facts.mix.bytes, side: g.side, what: `Side ${L}, working mix: centred, peak -1 dBFS` });
     const when = times.find((x) => Number(x.side) === g.side) || {};
-    sides.push({ side: g.side, startedAt: when.startedAt, endedAt: when.endedAt, archivalName, master, readyName, ready, tracks: [...g.fellowAudio, ...(solo ? [] : g.scholarAudio)] });
+    sides.push({ side: g.side, startedAt: when.startedAt, endedAt: when.endedAt, raw: names.raw(g.side), mix: names.mix(g.side), facts, tracks: [...g.fellowAudio, ...(solo ? [] : g.scholarAudio)] });
   }
-  const record = sittingRecord({ seasonKey, label, type, episode, number: type === "season_episode" ? null : number, startedAt, endedAt, sides, sideMinutes, endedReason, solo });
-  const root = store.config().archiveDir;
-  // Filed as a new version of the Speaker's archive (OCFL), with its preservation
-  // record (PREMIS) and, the first time, the guide to reading the archive.
-  const filedAt = new Date().toISOString();
-  deliverProgress({ step: "filing" });
-  const placed = await fileSitting({
-    root, names, files, record, stageDir: s.dir, about: aboutText({ seasonKey }),
-    premisFor: ({ version }) => premisXml({
-      sitting: { seasonKey, sitting: label, startedAt, endedAt, sides: times },
-      files: [...files.map((f) => ({ ...f, logical: `${names.logical}/${f.name}` })), { logical: `${names.logical}/${names.record}`, name: names.record, what: "The recording's record" }],
-      people, tracks: Object.values(s.state.tracks), filedAt, version,
-      software: { app: "Sondage desktop app", version: app.getVersion(), electron: process.versions.electron, os: `${process.platform} ${process.arch}` },
-    }),
-  });
-  // The evidence a Licensed Sound Professional reviews.
+
+  // The CLS's metadata and technical manifest (fetched now; filed later if offline).
+  deliverProgress({ step: "metadata" });
+  const write = async (logical, text) => {
+    const p = path.join(work, logical);
+    await fsp.mkdir(path.dirname(p), { recursive: true });
+    await fsp.writeFile(p, text);
+    files.push({ src: p, logical, name: path.basename(p), sha512: await sha512File(p), bytes: (await fsp.stat(p)).size });
+  };
+  let metadataPending = false;
+  try {
+    const { meta, pdf } = await cassetteMetadata(cassette.id);
+    await write(names.metadata, JSON.stringify({ ...meta.fields, conducted: { started_at: new Date(startedAt).toISOString(), ended_at: new Date(endedAt).toISOString() }, technical_manifest: pdf ? path.basename(names.technicalManifest) : null }, null, 2) + "\n");
+    if (pdf) await write(names.technicalManifest, pdf);
+  } catch (err) {
+    metadataPending = true;
+    console.warn("metadata not available yet", err);
+  }
+  await write(names.sondageManifest, sondageManifest({ object, solo }));
   deliverProgress({ step: "report" });
-  const report = await audioReport({ label, solo, sides: sides.map((x) => ({ side: `Side ${String.fromCharCode(64 + x.side)}`, file: placed.files[x.archivalName], tracks: x.tracks })) });
-  // The filed copies are verified, so the staged pieces can go.
+  const report = await audioReport({ label: names.label, solo, sides: sides.map((x) => ({ side: `Side ${String.fromCharCode(64 + x.side)}`, file: path.join(work, x.raw), tracks: x.tracks })) });
+  await write(names.report, JSON.stringify(report, null, 2) + "\n");
+  const record = sittingRecord({ names, episode: cassette.episode, startedAt, endedAt, sides, endedReason, solo, pauses });
+  await write(names.record, JSON.stringify(record, null, 2) + "\n");
+  const inv = await import("../core/ocfl.js").then((m) => m.readInventory(path.join(aipOf(root), object)));
+  const version = `v${inv ? Number(inv.head.slice(1)) + 1 : 1}`;
+  await write(names.premis, premisXml({
+    sitting: { object, entity: `${object}/${names.base}`, label: names.label, solo, startedAt, endedAt, sides: times },
+    files: files.map((f) => ({ ...f })), people, tracks: Object.values(s.state.tracks), filedAt: new Date().toISOString(), version,
+    software: { app: "Sondage Studio", version: app.getVersion(), electron: process.versions.electron, os: `${process.platform} ${process.arch}` },
+  }));
+
+  // SIP (a BagIt bag) → AIP (a new version of the object).
+  deliverProgress({ step: "filing" });
+  const bag = await makeBag({ sipRoot: sipOf(root), names, files, info: { "External-Description": names.label } });
+  const placed = await ingestBag({ aipRoot: aipOf(root), names, bag });
   await fsp.rm(s.dir, { recursive: true, force: true });
   sessions.delete(String(sessionId));
 
-  // A copy at every other destination the Speaker set up.
-  const copies = await mirrorAll(root, names);
+  // Every other destination, each checked.
+  const copies = await copyToDestinations(root, object);
+  const allOk = copies.every((c) => c.ok);
+  if (allOk) await fsp.rm(bag, { recursive: true, force: true }); // staging cleared only when every destination passed
   queue([
-    ...(store.readSecret("dropbox") ? await archiveUploads(root, names) : []),
-    ...(interviewId ? [{ kind: "report", interviewId, report, label: "report" }] : []),
-    ...(interviewId ? [{ kind: "email", interviewId, started_at: new Date(startedAt).toISOString(), ended_at: new Date(endedAt).toISOString(), ended_reason: endedReason }] : []),
+    ...(cassette.id ? [{ kind: "filed", cassetteId: cassette.id, started_at: new Date(startedAt).toISOString(), ended_at: new Date(endedAt).toISOString(), ended_reason: endedReason, verdict: report.verdict, destinations: copies.map((c) => ({ label: c.label, ok: c.ok })) }] : []),
+    ...(metadataPending && cassette.id ? [{ kind: "metadata", cassetteId: cassette.id, object, type, episode: cassette.episode, sitting: cassette.sitting, startedAt, endedAt }] : []),
   ]);
-  const durationSeconds = record.duration_seconds;
-  store.writeConfig({ lastSitting: { dir: placed.dir, label, master: placed.files[sides[0].readyName], record: placed.record, durationSeconds, sides: sides.length, endedReason, at: new Date().toISOString() } });
+  store.writeConfig({ lastSitting: { object, label: names.label, at: new Date().toISOString(), saved: allOk } });
   return {
-    dir: placed.dir, record: placed.record, files: Object.keys(placed.files), durationSeconds, version: placed.version, label, report: { verdict: report.verdict },
-    sides: sides.map((x) => ({ side: x.side, archival: x.archivalName, recordReady: x.readyName, sha512: x.master.sha512, durationSeconds: x.master.durationSeconds })),
-    sync: syncedBy(root), copies,
+    object, label: names.label, version: placed.version, saved: allOk, metadataPending, report: { verdict: report.verdict },
+    files: Object.keys(placed.files).filter((l) => l.includes(names.base)).map((l) => path.basename(l)),
+    durationSeconds: record.duration_seconds,
+    sides: sides.map((x) => ({ side: x.side, raw: path.basename(x.raw), sha512: x.facts.raw.sha512, durationSeconds: x.facts.durationSeconds })),
+    destinations: [{ label: destinationLabel(root), path: root, kind: storageKind(root, syncFolders()), ok: true, primary: true }, ...copies],
   };
 });
 
-// ---------------------------------------------------------------- more than one copy
+// Metadata the CLS hadn't entered (or that couldn't be fetched) when a recording was
+// filed: added to the archive as a later version of the same object, then copied.
+async function fileLateMetadata(item) {
+  const root = store.config().archiveDir;
+  const names = sittingNames({ object: item.object, type: item.type, episode: item.episode, sitting: item.sitting, date: item.startedAt });
+  const { meta, pdf } = await cassetteMetadata(item.cassetteId);
+  const tmp = path.join(app.getPath("temp"), `sondage-meta-${crypto.randomUUID()}`);
+  const files = [];
+  const write = async (logical, data) => {
+    const p = path.join(tmp, logical);
+    await fsp.mkdir(path.dirname(p), { recursive: true });
+    await fsp.writeFile(p, data);
+    files.push({ src: p, logical, sha512: await sha512File(p), bytes: (await fsp.stat(p)).size });
+  };
+  await write(names.metadata, JSON.stringify({ ...meta.fields, conducted: { started_at: new Date(item.startedAt).toISOString(), ended_at: new Date(item.endedAt).toISOString() }, technical_manifest: pdf ? path.basename(names.technicalManifest) : null, filed_later: true }, null, 2) + "\n");
+  if (pdf) await write(names.technicalManifest, pdf);
+  const bag = await makeBag({ sipRoot: sipOf(root), names: { ...names, base: `${names.base}_metadata` }, files });
+  await ingestBag({ aipRoot: aipOf(root), names, bag });
+  const copies = await copyToDestinations(root, item.object);
+  if (copies.every((c) => c.ok)) await fsp.rm(bag, { recursive: true, force: true });
+  await fsp.rm(tmp, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------- destinations
 //
-// Our recommendation: at least three places hold the archive (this computer's folder,
-// plus at least two more: a cloud-synced folder, an external drive, Dropbox). The first
-// is where it's filed; the rest are exact copies, made right after each recording. A
-// destination that isn't reachable (a drive unplugged) is retried at the next recording
-// and shows on the Recording destination page.
-async function mirrorAll(root, names) {
+// Stephen: at least three destinations, on at least two kinds of storage (this
+// computer, a cloud, a drive), one of them the Family Liaison's. The Speaker names
+// them once and confirms them before every recording. The first is where the archive
+// is filed; every other one gets an exact copy, checked.
+
+const destinationLabel = (dir) => syncedBy(dir)?.label ? `${syncedBy(dir).label}` : storageKind(dir, syncFolders()) === "drive" ? path.basename(path.dirname(dir)) || dir : "This computer";
+
+async function copyToDestinations(root, object) {
   const out = [];
   for (const dest of store.config().mirrors || []) {
     deliverProgress({ step: "copy", to: dest.label || dest.path });
     try {
-      const r = await mirrorObject({ from: path.join(root, names.storage), to: path.join(dest.path, names.storage), id: names.object });
-      out.push({ ...dest, ok: true, copied: r.copied, at: new Date().toISOString() });
+      const r = await mirrorObject({ from: aipOf(root), to: aipOf(dest.path), id: object });
+      out.push({ ...dest, kind: storageKind(dest.path, syncFolders()), ok: true, copied: r.copied, checked: r.files, at: new Date().toISOString() });
+      deliverProgress({ step: "copied", to: dest.label || dest.path, ok: true });
     } catch (err) {
-      out.push({ ...dest, ok: false, error: String(err.message || err), at: new Date().toISOString() });
+      out.push({ ...dest, kind: storageKind(dest.path, syncFolders()), ok: false, error: String(err.message || err), at: new Date().toISOString() });
+      deliverProgress({ step: "copied", to: dest.label || dest.path, ok: false, error: String(err.message || err) });
     }
   }
-  store.writeConfig({ mirrorStatus: Object.fromEntries(out.map((d) => [d.path, { ok: d.ok, at: d.at, error: d.error || null }])) });
+  store.writeConfig({ mirrorStatus: { ...(store.config().mirrorStatus || {}), ...Object.fromEntries(out.map((d) => [d.path, { ok: d.ok, at: d.at, error: d.error || null }])) } });
   return out;
 }
 
-// The LSP has confirmed a recording (or asked for attention): their confirmation is filed
-// in the archive as a new version beside the recording, never changing what's there.
-handle("lsp:file", async ({ seasonKey, type, number, episode, startedAt, confirmation }) => {
-  const label = recordingLabel({ type, number, episode });
-  const names = sittingNames({ seasonKey, label, date: startedAt });
+// Retry copies that didn't make it (a drive that was unplugged), then clear any staging
+// left behind once every destination has everything.
+handle("destinations:retry", async () => {
   const root = store.config().archiveDir;
-  const r = await fileConfirmation({ root, names, confirmation, stageDir: app.getPath("temp") });
-  await mirrorAll(root, names);
-  if (store.readSecret("dropbox")) queue(await archiveUploads(root, names));
-  return r;
+  const objects = (await listObjects(aipOf(root)).catch(() => [])).map((d) => path.basename(d));
+  const results = [];
+  for (const o of objects) results.push(...(await copyToDestinations(root, o)));
+  if (results.every((r) => r.ok)) await fsp.rm(sipOf(root), { recursive: true, force: true }).catch(() => {});
+  return results;
 });
-
-// The cloud copy of the archive mirrors it: the new version's files first, then the
-// archive's own files, the inventory last (so the cloud's list never names a file that
-// isn't there yet). Paths in Dropbox match the ones on this computer, under /vault.
-async function archiveUploads(root, names) {
-  const objectDir = path.join(root, names.storage, names.object);
-  const inv = JSON.parse(await fsp.readFile(path.join(objectDir, "inventory.json"), "utf8"));
-  const remote = (local) => "/vault/" + path.relative(root, local).split(path.sep).join("/");
-  const walk = async (dir) => (await fsp.readdir(dir, { withFileTypes: true })).flatMap((e) => (e.isDirectory() ? [] : [path.join(dir, e.name)]))
-    .concat(...(await Promise.all((await fsp.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => walk(path.join(dir, e.name))))));
-  const versionFiles = (await walk(path.join(objectDir, inv.head))).filter((f) => !/inventory\.json/.test(path.basename(f)));
-  const label = (f) => (f.endsWith(".wav") ? "recording" : f.endsWith(".webm") ? "video" : "archive");
-  return [
-    ...versionFiles.map((local) => ({ kind: "upload", local, remote: remote(local), label: label(local) })),
-    ...["0=ocfl_1.1", "ocfl_layout.json"].map((n) => path.join(root, names.storage, n)).map((local) => ({ kind: "upload", local, remote: remote(local), label: "archive" })),
-    ...[path.join(objectDir, "0=ocfl_object_1.1"), path.join(objectDir, inv.head, "inventory.json"), path.join(objectDir, inv.head, "inventory.json.sha512")].map((local) => ({ kind: "upload", local, remote: remote(local), label: "archive" })),
-    ...[path.join(objectDir, "inventory.json"), path.join(objectDir, "inventory.json.sha512")].map((local) => ({ kind: "upload", local, remote: remote(local), label: "archive", overwrite: true })),
-  ];
-}
 
 // ---------------------------------------------------------------- the archive, checked over time
 //
@@ -581,8 +626,7 @@ let checking = null;
 async function checkArchive() {
   if (checking) return checking;
   checking = (async () => {
-    const storage = path.join(store.config().archiveDir, "sondage-archive");
-    const objects = await listObjects(storage);
+    const objects = await listObjects(aipOf(store.config().archiveDir)).catch(() => []);
     const results = [];
     for (const dir of objects) results.push({ id: path.basename(dir), ...(await verifyObject(dir)) });
     const summary = { at: new Date().toISOString(), objects: results.length, files: results.reduce((n, r) => n + r.files, 0), ok: results.every((r) => r.ok), problems: results.flatMap((r) => r.problems.map((p) => `${r.id}: ${p}`)).slice(0, 20) };
@@ -613,12 +657,21 @@ function syncedBy(dir) {
   return f ? { kind: f.kind, label: f.label, path: f.path } : null;
 }
 handle("folder:status", () => {
-  const { archiveDir, mirrors = [], mirrorStatus = {} } = store.config();
-  return {
-    archiveDir, synced: syncedBy(archiveDir), options: syncFolders(), chosen: !!store.config().folderChosen,
-    mirrors: mirrors.map((m) => ({ ...m, reachable: fs.existsSync(m.path), synced: syncedBy(m.path), last: mirrorStatus[m.path] || null })),
-    dropbox: !!store.readSecret("dropbox"),
-  };
+  const { archiveDir, mirrors = [], mirrorStatus = {}, destinationsConfirmedAt = null } = store.config();
+  const folders = syncFolders();
+  const primary = { path: archiveDir, label: destinationLabel(archiveDir), kind: storageKind(archiveDir, folders), reachable: !!archiveDir && fs.existsSync(archiveDir), primary: true, synced: syncedBy(archiveDir) };
+  const rest = mirrors.map((m) => ({ ...m, kind: storageKind(m.path, folders), reachable: fs.existsSync(m.path), synced: syncedBy(m.path), last: mirrorStatus[m.path] || null }));
+  return { archiveDir, synced: primary.synced, options: folders, chosen: !!store.config().folderChosen, destinations: [primary, ...rest], mirrors: rest, confirmedAt: destinationsConfirmedAt };
+});
+// The Speaker confirms their destinations before each recording.
+handle("folder:confirm", () => {
+  store.writeConfig({ destinationsConfirmedAt: new Date().toISOString() });
+  return true;
+});
+// Which destination is the Family Liaison's (one of them must be).
+handle("folder:setLiaison", ({ path: p }) => {
+  store.writeConfig({ mirrors: (store.config().mirrors || []).map((m) => ({ ...m, liaison: m.path === p })) });
+  return true;
 });
 // Another place the archive is copied to (a synced folder or an external drive).
 function addMirror(root, label) {
@@ -661,126 +714,48 @@ handle("folder:choose", async () => {
   return useFolder(pick.filePaths[0]);
 });
 
-// ---------------------------------------------------------------- the Senior Fellow's Dropbox
+// ---------------------------------------------------------------- Unplug
 
-const dropboxAppKey = () => store.config().dropboxAppKey || null;
-function dropbox() {
-  const saved = store.readSecret("dropbox");
-  if (!saved || !dropboxAppKey()) return null;
-  return new Dropbox({ appKey: dropboxAppKey(), refreshToken: saved.refreshToken });
-}
-
-handle("storage:status", () => {
-  const saved = store.readSecret("dropbox");
-  return { provider: "dropbox", available: !!dropboxAppKey(), connected: !!saved, email: saved?.email || null, name: saved?.name || null, pending: (store.config().outbox || []).length };
-});
-// How much room is left in the Senior Fellow's Dropbox, and how many Sittings that is.
-handle("storage:space", async ({ minutes = 44, video = false } = {}) => {
-  const client = dropbox();
-  if (!client) return null;
-  const s = await client.space();
-  return { ...s, sittings: sittingsThatFit(s.free, minutes, video ? VIDEO_MBPS : 0) };
-});
-// The app key isn't secret; the server says which Dropbox app to use.
-handle("storage:setAppKey", ({ appKey }) => store.writeConfig({ dropboxAppKey: appKey || null }));
-
-// Opens Dropbox's own sign-in in the browser; Dropbox sends the person back to a
-// one-time address on this computer. The token is kept in the keychain, nowhere else.
-let connecting = null;
-handle("storage:connect", async () => {
-  const appKey = dropboxAppKey();
-  if (!appKey) throw new Error("Sondage hasn't set up its Dropbox app yet.");
-  if (connecting) connecting.close();
-  const { url, verifier, state } = startAuthorization(appKey);
-  const code = await new Promise((resolve, reject) => {
-    const server = (connecting = http.createServer((req, res) => {
-      const u = new URL(req.url, "http://127.0.0.1");
-      if (u.pathname !== "/dropbox") { res.writeHead(404).end(); return; }
-      const ok = u.searchParams.get("state") === state && u.searchParams.get("code");
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(`<!doctype html><meta charset="utf-8"><title>Sondage</title><body style="font:22px/1.5 Georgia,serif;max-width:32em;margin:15vh auto;padding:0 20px;color:#303030"><h1 style="font-weight:400">${ok ? "Dropbox is connected." : "That didn't work."}</h1><p>${ok ? "You can close this window and go back to Sondage." : "Please go back to Sondage and try again."}</p></body>`);
-      server.close();
-      connecting = null;
-      ok ? resolve(ok) : reject(new Error(u.searchParams.get("error_description") || "Dropbox didn't connect."));
-    }));
-    server.on("error", (err) => reject(new Error(err.code === "EADDRINUSE" ? "Another program is using the address Dropbox returns to. Restart the computer and try again." : err.message)));
-    server.listen(REDIRECT_PORT, "127.0.0.1", () => shell.openExternal(url));
-    setTimeout(() => { if (server.listening) { server.close(); reject(new Error("Dropbox didn't finish connecting in time. Please try again.")); } }, 10 * 60 * 1000);
-  });
-  const token = await exchangeCode({ appKey, code, verifier });
-  const client = new Dropbox({ appKey, refreshToken: token.refresh_token });
-  const account = await client.account();
-  store.writeSecret("dropbox", { refreshToken: token.refresh_token, accountId: account.account_id, email: account.email, name: account.name?.display_name || null, connectedAt: new Date().toISOString() });
-  return { email: account.email, name: account.name?.display_name || null };
-});
-// Cancels the sign-in at Dropbox too (best effort), then forgets it here. Sittings
-// already in Dropbox stay there; they're the Senior Fellow's.
-handle("storage:disconnect", async () => {
-  await dropbox()?.revoke().catch(() => {});
-  store.deleteSecret("dropbox");
+// The last step: Studio closes itself.
+handle("app:unplug", () => {
+  setTimeout(() => app.quit(), 1200);
   return true;
 });
 
-// ---------------------------------------------------------------- Press Further: a vendor's folder
+// ---------------------------------------------------------------- the CLS's side of the interview
 //
-// The CLS placed the order on the website; the app does this by itself, with no button
-// for the Speaker. It copies the recording's record-ready files (see core/producer.js)
-// into a folder beside the archive, puts it in their Dropbox, and shares that one
-// folder with a link that only the vendor is sent. The archival files and everything
-// else stay private. Once the vendor has the files, the link is removed.
-
-const orderProgress = (msg) => BrowserWindow.getAllWindows()[0]?.webContents.send("order:progress", msg);
-
-handle("order:send", async ({ order, seasonKey }) => {
-  const label = order.label || recordingLabel({ type: order.type || "voice_capsule", number: order.number || order.sitting || 1, episode: order.episode });
-  const names = sittingNames({ seasonKey, label, date: new Date() });
-  const root = store.config().archiveDir;
-  const found = await locate(path.join(root, names.storage), names.object, names.logical);
-  if (!found) throw new Error(`The recording ${label} isn't on this computer. Please call Sondage.`);
-  // The copy for the producer goes beside the archive, never inside it: a version is
-  // never changed once written.
-  const sittingDir = found.dir;
-  const workDir = path.join(root, "for-producers");
-  orderProgress({ step: "make" });
-  const sittingFiles = Object.fromEntries(found.files.map((f) => [f.name, f.path]));
-  const pkg = await buildOrderPackage({ sittingDir, sittingFiles, outRoot: workDir, order, onProgress: (p) => orderProgress({ step: "make", ...p }) });
-  const files = pkg.files.map(({ name, sha512, bytes, what }) => ({ name, sha512, bytes, what }));
-  const client = dropbox();
-  // Without a Dropbox connection, the folder is ready here for a helper to share.
-  if (!client) return { url: null, dir: pkg.dir, folder: pkg.folderName, files };
-
-  const remote = `/vault/for-producers/${pkg.folderName}`;
-  const total = pkg.files.reduce((n, f) => n + f.bytes, 0);
-  const space = await client.space().catch(() => null);
-  if (space && space.free < total) {
-    const full = new Error("Your Dropbox doesn't have room for the copy. Please ask your family or Sondage to add space.");
-    full.full = true;
-    throw full;
-  }
-  let sent = 0;
-  for (const f of pkg.files) {
-    orderProgress({ step: "upload", name: f.name, done: sent, total });
-    await client.upload(f.local, `${remote}/${f.name}`, { onProgress: (done) => orderProgress({ step: "upload", name: f.name, done: sent + done, total }) });
-    sent += f.bytes;
-  }
-  orderProgress({ step: "share" });
-  const url = await client.share(remote);
-  store.writeConfig({ orderLinks: { ...(store.config().orderLinks || {}), [order.id]: url } });
-  return { url, dir: pkg.dir, folder: pkg.folderName, remote, files };
+// "Log on to interview": the CLS's room opens in its own Studio window, signed in with a
+// one-time link from Sondage, so the CLS never types a password there.
+handle("cls:openRoom", async ({ meetingId }) => {
+  const { url } = await api("POST", "/api/v1/web_login", { meeting_id: meetingId });
+  const part = session.fromPartition("persist:cls-room");
+  part.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "media"));
+  part.setPermissionCheckHandler((_wc, permission) => permission === "media");
+  const win = new BrowserWindow({ width: 1280, height: 860, title: "Sondage Studio · Interview", backgroundColor: "#f6f3ec", webPreferences: { partition: "persist:cls-room", contextIsolation: true, sandbox: true } });
+  win.webContents.setWindowOpenHandler(({ url: u }) => {
+    if (/^https?:/.test(u)) shell.openExternal(u);
+    return { action: "deny" };
+  });
+  await win.loadURL(url);
+  return true;
 });
 
-// The producer has the files: the link stops working.
-handle("order:unshare", async ({ orderId, url }) => {
-  const link = url || store.config().orderLinks?.[orderId];
-  if (link) {
-    const client = dropbox();
-    if (!client) throw new Error("Dropbox isn't connected, so the link can't be removed from here.");
-    await client.unshare(link);
-  }
-  const links = { ...(store.config().orderLinks || {}) };
-  delete links[orderId];
-  store.writeConfig({ orderLinks: links });
+// Buying cassettes happens on Stripe's own page, in the person's browser.
+handle("cls:checkout", async ({ quantity }) => {
+  const { url } = await api("POST", "/api/v1/cassettes/checkout", { quantity });
+  await shell.openExternal(url);
   return true;
+});
+
+// The technical manifest PDF, chosen on this computer, sent with the metadata form.
+handle("cls:pickPdf", async () => {
+  const pick = await dialog.showOpenDialog({ title: "Choose the technical manifest (PDF)", properties: ["openFile"], filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (pick.canceled || !pick.filePaths[0]) return null;
+  const file = pick.filePaths[0];
+  const buf = await fsp.readFile(file);
+  if (buf.subarray(0, 5).toString("ascii") !== "%PDF-") throw new Error("That file isn't a PDF.");
+  if (buf.length > 20 * 1024 * 1024) throw new Error("That PDF is over 20 MB.");
+  return { name: path.basename(file), base64: buf.toString("base64"), bytes: buf.length };
 });
 
 // ---------------------------------------------------------------- outbox: cloud copies and emails, retried
@@ -798,23 +773,12 @@ async function flushOutbox() {
     const results = [];
     for (const item of [...(store.config().outbox || [])]) {
       try {
-        if (item.kind === "upload") {
-          const client = dropbox();
-          if (!client) throw new Error("Dropbox isn't connected.");
-          if (!fs.existsSync(item.local)) throw new Error(`${path.basename(item.local)} is no longer on this computer.`);
-          // Check there's room first; if not, keep it here and say so plainly.
-          const size = fs.statSync(item.local).size;
-          const space = await client.space().catch(() => null);
-          if (space && space.free < size) {
-            const full = new Error("Your Dropbox is full.");
-            full.full = true;
-            throw full;
-          }
-          await client.upload(item.local, item.remote, { overwrite: !!item.overwrite, onProgress: (done, total) => notify({ id: item.id, label: item.label, done, total }) });
-        } else if (item.kind === "email") {
-          await api("POST", `/api/v1/interviews/${item.interviewId}/sitting`, { started_at: item.started_at, ended_at: item.ended_at, ended_reason: item.ended_reason });
-        } else if (item.kind === "report") {
-          await api("POST", `/api/v1/interviews/${item.interviewId}/report`, { report: item.report });
+        if (item.kind === "filed") {
+          // Sondage sends the filing confirmation (to the Speaker, copied to the Family
+          // Liaison) and deletes its copy of the cassette's metadata.
+          await api("POST", `/api/v1/cassettes/${item.cassetteId}/filed`, { started_at: item.started_at, ended_at: item.ended_at, ended_reason: item.ended_reason, verdict: item.verdict, destinations: item.destinations });
+        } else if (item.kind === "metadata") {
+          await fileLateMetadata(item);
         }
         store.writeConfig({ outbox: (store.config().outbox || []).filter((x) => x.id !== item.id) });
         results.push({ id: item.id, kind: item.kind, label: item.label, ok: true });

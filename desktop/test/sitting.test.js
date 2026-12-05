@@ -3,185 +3,143 @@ import assert from "node:assert/strict";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { sittingNames, recordingLabel, writeMaster, sittingRecord, fileSitting, fileConfirmation, sha512File, audioSegments, pad2, groupSides, joinChunks, sideLetter } from "../src/core/sitting.js";
-import { readInventory } from "../src/core/ocfl.js";
-import { detectSyncFolders, syncedBy } from "../src/core/syncfolders.js";
-import { parseWavHeader } from "../src/core/wav.js";
+import { sittingNames, objectId, personSlug, writeSide, bextFor, sittingRecord, makeBag, checkBag, ingestBag, sha512File, pad2, groupSides, sideLetter } from "../src/core/sitting.js";
+import { readInventory, verifyObject } from "../src/core/ocfl.js";
+import { mirrorObject } from "../src/core/mirror.js";
+import { detectSyncFolders, syncedBy, storageKind } from "../src/core/syncfolders.js";
+import { parseWavHeader, eachWavBlock } from "../src/core/wav.js";
 
-test("names: {season-key}_{recording}_{what}_{date}, archival in raw/, record-ready beside it", () => {
-  const n = sittingNames({ seasonKey: "2027-alvarez-maria", label: "formation", date: "2027-02-02" });
-  assert.equal(n.archival(1), "raw/2027-alvarez-maria_formation_archival-side-a_2027-02-02.wav");
-  assert.equal(n.recordReady(2), "2027-alvarez-maria_formation_record-ready-side-b_2027-02-02.wav");
-  assert.equal(n.record, "2027-alvarez-maria_formation_sitting-record_2027-02-02.json");
-  assert.equal(n.lsp, "2027-alvarez-maria_formation_lsp-confirmation_2027-02-02.json");
-  assert.equal(`${n.storage}/${n.object} · ${n.logical}`, "sondage-archive/2027-alvarez-maria · 03-sittings/formation");
-  assert.equal(n.premis, "2027-alvarez-maria_formation_premis_2027-02-02.xml");
-  for (const name of [n.archival(1), n.recordReady(1), n.record, n.premis, n.object, ...n.logical.split("/")]) assert.match(name, /^[a-z0-9_./-]+$/);
-  assert.equal(sideLetter(2), "b");
-  assert.equal(recordingLabel({ type: "voice_capsule", number: 1 }), "voice-capsule-01");
-  assert.equal(recordingLabel({ type: "private_addendum", number: 3 }), "addendum-03");
-  assert.equal(recordingLabel({ type: "season_episode", episode: "kinship" }), "kinship");
-  assert.throws(() => recordingLabel({ type: "season_episode", episode: "hobbies" }), /Six Frames/);
-  assert.equal(sittingNames({ seasonKey: "2027-alvarez-maria", sitting: 2, date: "2027-02-02" }).label, "voice-capsule-02");
-});
-
-test("a missing or malformed Season, or a bad Sitting number, is refused", () => {
-  assert.throws(() => sittingNames({ seasonKey: null, sitting: 1, date: "2027-02-02" }), /Season isn't set up/);
-  assert.throws(() => sittingNames({ seasonKey: "2027-Alvarez-María", sitting: 1, date: "2027-02-02" }), /Season isn't set up/);
+test("names: eight parts, lowercase, in their folders", async () => {
+  const n = sittingNames({ object: "2027-ruiz-eleanor_capsule", type: "capsule", sitting: 1, date: "2027-02-02" });
+  assert.equal(n.raw(1), "02-audio/2027-ruiz-eleanor_capsule_sitting-01_raw-side-a_2027-02-02.wav");
+  assert.equal(n.mix(2), "02-audio/2027-ruiz-eleanor_capsule_sitting-01_mix-side-b_2027-02-02.wav");
+  assert.equal(n.record, "03-records/2027-ruiz-eleanor_capsule_sitting-01_sitting-record_2027-02-02.json");
+  assert.equal(n.premis, "03-records/2027-ruiz-eleanor_capsule_sitting-01_premis_2027-02-02.xml");
+  assert.equal(n.technicalManifest, "01-documentation/2027-ruiz-eleanor_capsule_sitting-01_technical-manifest_2027-02-02.pdf");
+  const season = sittingNames({ object: "2027-ruiz-eleanor_season", type: "season", episode: "formation", sitting: 2, date: "2027-03-09" });
+  assert.equal(season.raw(1), "02-audio/2027-ruiz-eleanor_season-formation_sitting-02_raw-side-a_2027-03-09.wav");
+  assert.equal(season.label, "Season · Formation, Sitting 02");
+  assert.equal(sittingNames({ object: "2028-ruiz-eleanor_solo", type: "private_addendum", sitting: 3, date: "2028-01-05" }).raw(1), "02-audio/2028-ruiz-eleanor_solo_sitting-03_raw-side-a_2028-01-05.wav");
+  for (const f of [n.raw(1), n.mix(1), n.record, n.premis, season.raw(2)]) assert.match(path.basename(f), /^[a-z0-9_.-]+$/);
+  assert.throws(() => sittingNames({ object: "2027-ruiz-eleanor_season", type: "season", episode: "hobbies", sitting: 1, date: "2027-01-01" }), /Six Frames/);
   assert.throws(() => pad2(0), /1 to 99/);
-  assert.equal(pad2(12), "12");
+  assert.equal(sideLetter(2), "b");
+  assert.equal(personSlug({ surname: "Núñez", given: "María José" }), "nunez-maria-jose");
+  assert.equal(personSlug({ seasonKey: "2027-ruiz-eleanor" }), "ruiz-eleanor");
+  assert.throws(() => personSlug({}), /names/);
+
+  // The year is the year of the object's first Sitting.
+  const aip = await fsp.mkdtemp(path.join(os.tmpdir(), "aip-"));
+  assert.equal(await objectId({ aipRoot: aip, person: "ruiz-eleanor", type: "capsule", date: "2027-02-02" }), "2027-ruiz-eleanor_capsule");
+  await fsp.mkdir(path.join(aip, "2027-ruiz-eleanor_capsule"));
+  assert.equal(await objectId({ aipRoot: aip, person: "ruiz-eleanor", type: "capsule", date: "2029-05-05" }), "2027-ruiz-eleanor_capsule");
+  assert.equal(await objectId({ aipRoot: aip, person: "ruiz-eleanor", type: "solo", date: "2029-05-05" }), "2029-ruiz-eleanor_solo");
 });
 
 async function stage(dir, name, samples) {
-  const file = path.join(dir, name);
-  await fsp.writeFile(file, Buffer.from(Float32Array.from(samples).buffer));
-  return file;
+  const f = path.join(dir, name);
+  await fsp.writeFile(f, Buffer.from(new Float32Array(samples).buffer));
+  return { file: f, length: samples.length };
 }
 const track = (id, role, rate, chunks) => ({ id, role, kind: "audio", info: { sampleRate: rate }, chunks: chunks.map((c, i) => ({ index: i, sampleCount: c.length, file: c.file })) });
+const names = sittingNames({ object: "2027-alvarez-maria_capsule", type: "capsule", sitting: 1, date: "2027-02-02" });
+const bext = bextFor({ names, sideNumber: 1, startedAt: "2027-02-02T19:00:00", people: { speaker: "María Álvarez", cls: "Dr. Reyes" } });
 
-test("the master puts the Senior Fellow on the left and the Scholar on the right, raw", async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "sitting-"));
-  const f1 = Array.from({ length: 1000 }, (_, i) => i / 1000);
-  const f2 = Array.from({ length: 1000 }, (_, i) => -i / 1000);
-  const s1 = Array.from({ length: 1500 }, (_, i) => 0.5);
-  const fellow = track("fellow-audio", "fellow", 48000, [{ length: 1000, file: await stage(dir, "f1", f1) }, { length: 1000, file: await stage(dir, "f2", f2) }]);
-  const scholar = track("historian-audio", "historian", 48000, [{ length: 1500, file: await stage(dir, "s1", s1) }]);
-  const out = path.join(dir, "master.wav");
-  const m = await writeMaster({ fellowTracks: [fellow], scholarTracks: [scholar], chunkFile: (_t, c) => c.file, outFile: out });
+async function read(file) {
+  const out = [];
+  const h = await eachWavBlock(file, (s) => out.push(...s));
+  return { h, s: out };
+}
 
-  assert.equal(m.frames, 2000);
-  assert.equal(m.sha512, await sha512File(out));
-  const buf = await fsp.readFile(out);
+test("a side's raw file: Broadcast WAVE, 24-bit, 48 kHz, the Speaker left and the CLS right, untouched", async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "side-"));
+  const fellow = track("fellow-audio", "fellow", 48000, [await stage(dir, "f1", [0.5, -0.25, 0.125]), await stage(dir, "f2", [0.75])]);
+  const scholar = track("historian-audio", "historian", 48000, [await stage(dir, "h1", [-0.5, 0.25])]);
+  const facts = await writeSide({ fellowTracks: [fellow], scholarTracks: [scholar], chunkFile: (_t, c) => c.file, rawFile: path.join(dir, "raw.wav"), mixFile: path.join(dir, "mix.wav"), bext });
+  const buf = await fsp.readFile(path.join(dir, "raw.wav"));
+  assert.equal(buf.toString("ascii", 12, 16), "bext");
+  assert.match(buf.toString("ascii", 20, 276), /left María Álvarez|left Mar/);
   const h = parseWavHeader(buf);
-  assert.deepEqual([h.format, h.channels, h.bitsPerSample, h.sampleRate, h.dataBytes], [3, 2, 32, 48000, 2000 * 8]);
-  const s = new Float32Array(buf.buffer.slice(buf.byteOffset + h.dataOffset, buf.byteOffset + h.dataOffset + h.dataBytes));
-  assert.equal(s[2 * 500], Math.fround(0.5)); // left: Senior Fellow, unaltered
-  assert.equal(s[2 * 1500], Math.fround(-0.5)); // second piece follows the first
-  assert.equal(s[2 * 10 + 1], 0.5); // right: Scholar
-  assert.equal(s[2 * 1700 + 1], 0); // the Scholar's shorter track is padded with silence
+  assert.deepEqual([h.format, h.bitsPerSample, h.channels, h.sampleRate, h.dataBytes], [1, 24, 2, 48000, 4 * 2 * 3]);
+  const { s } = await read(path.join(dir, "raw.wav"));
+  const q = (v) => Math.round(v * 8388607) / 8388608;
+  assert.deepEqual(s.map((v) => +v.toFixed(6)), [q(0.5), q(-0.5), q(-0.25), q(0.25), q(0.125), 0, q(0.75), 0].map((v) => +v.toFixed(6)));
+  assert.equal(facts.raw.sha512, await sha512File(path.join(dir, "raw.wav")));
+  assert.equal(facts.durationSeconds, +(4 / 48000).toFixed(3));
+  // The mix: both voices together, centred, loudest moment at -1 dBFS.
+  const mix = await read(path.join(dir, "mix.wav"));
+  assert.equal(mix.h.channels, 2);
+  const peak = Math.max(...mix.s.map(Math.abs));
+  assert.ok(Math.abs(20 * Math.log10(peak) + 1) < 0.01);
+  for (let i = 0; i < mix.s.length; i += 2) assert.equal(mix.s[i], mix.s[i + 1]);
 });
 
-test("a Scholar recorded at another rate is converted; the Senior Fellow never is", async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "sitting-"));
-  const fellow = track("fellow-audio", "fellow", 48000, [{ length: 960, file: await stage(dir, "f", Array(960).fill(0.25)) }]);
-  const scholar = track("historian-audio", "historian", 24000, [{ length: 480, file: await stage(dir, "s", Array(480).fill(0.75)) }]);
-  const m = await writeMaster({ fellowTracks: [fellow], scholarTracks: [scholar], chunkFile: (_t, c) => c.file, outFile: path.join(dir, "m.wav") });
-  assert.equal(m.frames, 960);
-  assert.equal(m.scholarResampledFrom, 24000);
-  const rec = sittingRecord({ seasonKey: "2027-alvarez-maria", label: "voice-capsule-01", startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", sides: [{ side: 1, archivalName: "m.wav", master: m }] });
-  assert.match(rec.sides[0].archival.audio.note, /converted from 24000 Hz/);
+test("a Solo addendum has one channel; a voice captured at 44.1 kHz is converted to 48 kHz", async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "side-"));
+  const fellow = track("fellow-audio", "fellow", 44100, [await stage(dir, "f", Array.from({ length: 4410 }, (_, i) => 0.3 * Math.sin(i / 20)))]);
+  const facts = await writeSide({ fellowTracks: [fellow], scholarTracks: [], solo: true, chunkFile: (_t, c) => c.file, rawFile: path.join(dir, "raw.wav"), mixFile: path.join(dir, "mix.wav"), bext });
+  const h = parseWavHeader(await fsp.readFile(path.join(dir, "raw.wav")));
+  assert.deepEqual([h.channels, h.sampleRate, h.dataBytes], [1, 48000, 4800 * 3]);
+  assert.deepEqual(facts.capturedAt, { speaker: 44100, scholar: null });
+  const rec = sittingRecord({ names: sittingNames({ object: "2027-alvarez-maria_solo", type: "solo", sitting: 1, date: "2027-02-02" }), solo: true, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", endedReason: "stopped_early", sides: [{ side: 1, raw: "02-audio/r.wav", mix: "02-audio/m.wav", facts }] });
+  assert.equal(rec.type, "Solo addendum");
+  assert.match(rec.channels["1"], /alone/);
+  assert.match(rec.audio.notes[0], /44100 Hz and converted to 48 kHz/);
+  assert.match(rec.ended.what_happened, /pressed Stop/);
 });
 
-test("a recording made alone has one channel", async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "sitting-"));
-  const fellow = track("fellow-audio", "fellow", 48000, [{ length: 500, file: await stage(dir, "f", Array(500).fill(0.3)) }]);
-  const m = await writeMaster({ fellowTracks: [fellow], scholarTracks: [], chunkFile: (_t, c) => c.file, outFile: path.join(dir, "solo.wav"), mono: true });
-  const h = parseWavHeader(await fsp.readFile(path.join(dir, "solo.wav")));
-  assert.deepEqual([h.channels, h.dataBytes, m.channels], [1, 2000, 1]);
-  const rec = sittingRecord({ seasonKey: "2027-alvarez-maria", label: "addendum-01", type: "private_addendum", number: 1, solo: true, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", sides: [{ side: 1, archivalName: "raw/a.wav", master: m }] });
-  assert.equal(rec.type, "Private addendum");
-  assert.match(rec.channels["1"], /recorded alone/);
-  assert.match(rec.sides[0].archival.audio.format, /one channel/);
-});
-
-test("segments are ordered, and filing never overwrites a different master", async () => {
-  const order = audioSegments({
-    a: { id: "fellow-audio-2", role: "fellow", kind: "audio", chunks: [1] },
-    b: { id: "fellow-audio", role: "fellow", kind: "audio", chunks: [1] },
-    c: { id: "historian-audio", role: "historian", kind: "audio", chunks: [1] },
-    d: { id: "fellow-video", role: "fellow", kind: "video", chunks: [1] },
-  }, "fellow").map((t) => t.id);
-  assert.deepEqual(order, ["fellow-audio", "fellow-audio-2"]);
-
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "sitting-"));
-  const fellow = track("fellow-audio", "fellow", 48000, [{ length: 100, file: await stage(dir, "f", Array(100).fill(0.1)) }]);
-  const master = await writeMaster({ fellowTracks: [fellow], scholarTracks: [], chunkFile: (_t, c) => c.file, outFile: path.join(dir, "m.wav") });
-  const names = sittingNames({ seasonKey: "2027-alvarez-maria", label: "voice-capsule-01", date: "2027-02-02" });
-  const record = sittingRecord({ seasonKey: "2027-alvarez-maria", label: names.label, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:20:00Z", sides: [{ side: 1, archivalName: names.archival(1), master }] });
-  const root = path.join(dir, "vault");
-  const files = [{ src: path.join(dir, "m.wav"), name: names.archival(1), sha512: master.sha512 }];
-  const stageDir = await fsp.mkdtemp(path.join(os.tmpdir(), "stage-"));
-  const file = (extra = {}) => fileSitting({ root, names, files, record, stageDir, about: "ABOUT THIS ARCHIVE\n", premisFor: ({ version }) => `<premis version="${version}"/>\n`, ...extra });
-  const placed = await file();
+test("filing: a BagIt bag in sip/, a new OCFL version in aip/, copied and checked elsewhere", async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "file-"));
+  const root = path.join(dir, "computer");
+  const put = async (logical, text) => {
+    const p = path.join(dir, "work", logical);
+    await fsp.mkdir(path.dirname(p), { recursive: true });
+    await fsp.writeFile(p, text);
+    return { src: p, logical, sha512: await sha512File(p), bytes: text.length };
+  };
+  const files = [await put(names.raw(1), "raw a"), await put(names.mix(1), "mix a"), await put(names.record, "{}")];
+  const bag = await makeBag({ sipRoot: path.join(root, "sondage-archive/sip"), names, files });
+  for (const f of ["bagit.txt", "bag-info.txt", "manifest-sha512.txt", "tagmanifest-sha512.txt"]) await fsp.access(path.join(bag, f));
+  assert.match(await fsp.readFile(path.join(bag, "bag-info.txt"), "utf8"), /Payload-Oxum: 12\.3/);
+  assert.equal((await checkBag(bag)).length, 3);
+  const aip = path.join(root, "sondage-archive/aip");
+  const placed = await ingestBag({ aipRoot: aip, names, bag });
   assert.equal(placed.version, "v1");
-  const where = placed.files[names.archival(1)];
-  assert.equal(where, path.join(root, "sondage-archive/2027-alvarez-maria/v1/content/03-sittings/voice-capsule-01/raw/2027-alvarez-maria_voice-capsule-01_archival-side-a_2027-02-02.wav"));
-  assert.equal(placed.dir, path.join(root, "sondage-archive/2027-alvarez-maria/v1/content/03-sittings/voice-capsule-01"));
-  const saved = JSON.parse(await fsp.readFile(placed.record, "utf8"));
-  assert.equal(saved.sides[0].archival.sha512, await sha512File(where));
-  assert.equal(saved.duration_seconds, +(100 / 48000).toFixed(3));
-  assert.equal(saved.channels["1 (left)"], "Speaker");
-  assert.equal(saved.ended.reason, "completed");
-
-  assert.equal(await fsp.readFile(placed.premis, "utf8"), '<premis version="v1"/>\n');
-  assert.equal(await fsp.readFile(path.join(root, "sondage-archive/2027-alvarez-maria/v1/content/00-about-this-archive/about-this-archive.txt"), "utf8"), "ABOUT THIS ARCHIVE\n");
-
-  assert.equal((await file()).version, "v1"); // filed again (a retry): left exactly as it was
-  const other = await writeMaster({ fellowTracks: [track("fellow-audio", "fellow", 48000, [{ length: 100, file: await stage(dir, "g", Array(100).fill(0.9)) }])], scholarTracks: [], chunkFile: (_t, c) => c.file, outFile: path.join(dir, "m2.wav") });
-  await assert.rejects(file({ files: [{ src: path.join(dir, "m2.wav"), name: names.archival(1), sha512: other.sha512 }] }), /already in the archive with different contents/);
-
-  // The LSP's word is filed beside it as a new version; a later word replaces it in a newer one.
-  const c1 = await fileConfirmation({ root, names, stageDir, confirmation: { status: "needs_attention", note: "Side A hum", lsp: { name: "Ana Ortiz" } } });
-  assert.equal(c1.version, "v2");
-  assert.equal((await fileConfirmation({ root, names, stageDir, confirmation: { status: "needs_attention", note: "Side A hum", lsp: { name: "Ana Ortiz" } } })).already, true);
-  const c2 = await fileConfirmation({ root, names, stageDir, confirmation: { status: "confirmed", lsp: { name: "Ana Ortiz" } } });
-  assert.equal(c2.version, "v3");
-  const inv = await readInventory(path.join(root, "sondage-archive/2027-alvarez-maria"));
-  const lspIn = (v) => Object.values(inv.versions[v].state).flat().filter((l) => l.endsWith(names.lsp)).length;
-  assert.deepEqual([lspIn("v1"), lspIn("v2"), lspIn("v3")], [0, 1, 1]);
+  assert.equal(placed.files[names.raw(1)], path.join(aip, "2027-alvarez-maria_capsule/v1/content", names.raw(1)));
+  assert.equal(await fsp.readFile(path.join(aip, "0=ocfl_1.1"), "utf8"), "ocfl_1.1\n");
+  // Filing the same recording again leaves it as it was.
+  const again = await makeBag({ sipRoot: path.join(root, "sondage-archive/sip"), names, files: [await put(names.raw(1), "raw a")] });
+  assert.equal((await ingestBag({ aipRoot: aip, names, bag: again })).version, "v1");
+  // A different recording under the same name is refused.
+  const clash = await makeBag({ sipRoot: path.join(root, "sondage-archive/sip"), names, files: [await put(names.raw(1), "other")] });
+  await assert.rejects(ingestBag({ aipRoot: aip, names, bag: clash }), /different contents/);
+  // A changed file in a bag is caught.
+  const bad = await makeBag({ sipRoot: path.join(root, "sondage-archive/sip"), names, files: [await put(names.mix(1), "mix a")] });
+  await fsp.appendFile(path.join(bad, "data", names.mix(1)), "!");
+  await assert.rejects(checkBag(bad), /doesn't match/);
+  // Copied to a cloud folder, checked file by file.
+  const cloud = path.join(dir, "Google Drive/vault");
+  await fsp.mkdir(cloud, { recursive: true });
+  const r = await mirrorObject({ from: aip, to: path.join(cloud, "sondage-archive/aip"), id: "2027-alvarez-maria_capsule" });
+  assert.equal(r.files, 3);
+  assert.ok((await verifyObject(path.join(cloud, "sondage-archive/aip/2027-alvarez-maria_capsule"))).ok);
+  assert.equal((await readInventory(path.join(aip, "2027-alvarez-maria_capsule"))).id, "2027-alvarez-maria_capsule");
 });
 
 test("tracks are sorted into sides; one from before sides counts as Side A", () => {
-  const t = (id, role, kind, side, n = 1) => ({ id, role, kind, info: side ? { side } : {}, chunks: Array(n).fill({}) });
-  const sides = groupSides({
-    a: t("fellow-audio", "fellow", "audio", 1),
-    b: t("historian-audio", "historian", "audio", 1),
-    c: t("fellow-video", "fellow", "video", 1),
-    d: t("call-video-1", "historian", "video", 1),
-    e: t("fellow-audio-2", "fellow", "audio", 2),
-    f: t("historian-audio-2", "historian", "audio", 2),
-    g: t("call-video-3", "historian", "video", 2),
-    h: t("call-video-2", "historian", "video", 2),
-    i: t("fellow-audio-old", "fellow", "audio", null),
-    j: t("fellow-video-2", "fellow", "video", 2, 0), // nothing recorded: left out
-  });
+  const t = (id, role, side, n = 1) => ({ id, role, kind: "audio", info: side ? { side } : {}, chunks: Array(n).fill({}) });
+  const sides = groupSides({ a: t("fellow-audio", "fellow", 1), b: t("historian-audio", "historian", 1), e: t("fellow-audio-2", "fellow", 2), f: t("historian-audio-2", "historian", 2), i: t("fellow-audio-old", "fellow", null), j: t("x", "fellow", 2, 0) });
   assert.deepEqual(sides.map((s) => s.side), [1, 2]);
   assert.deepEqual(sides[0].fellowAudio.map((x) => x.id), ["fellow-audio", "fellow-audio-old"]);
-  assert.deepEqual(sides[0].scholarVideo.map((x) => x.id), ["call-video-1"]);
-  assert.deepEqual(sides[1].scholarVideo.map((x) => x.id), ["call-video-2", "call-video-3"]);
-  assert.equal(sides[1].fellowVideo.length, 0);
+  assert.deepEqual(sides[1].scholarAudio.map((x) => x.id), ["historian-audio-2"]);
 });
 
-test("a video's pieces are joined back into one file, with its SHA-512", async () => {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "sitting-"));
-  const parts = [];
-  for (const [i, text] of ["head", "middle", "end"].entries()) {
-    parts.push(path.join(dir, `p${i}`));
-    await fsp.writeFile(parts[i], text);
-  }
-  const out = path.join(dir, "v.webm");
-  const j = await joinChunks(parts, out);
-  assert.equal(await fsp.readFile(out, "utf8"), "headmiddleend");
-  assert.equal(j.bytes, 13);
-  assert.equal(j.sha512, await sha512File(out));
-});
-
-test("the record covers both sides, archival and record-ready, and how it ended", () => {
-  const m = (secs, sha) => ({ durationSeconds: secs, sha512: sha, sampleRate: 48000, hasScholar: true, scholarResampledFrom: null, channels: 2 });
-  const r = sittingRecord({
-    seasonKey: "2027-alvarez-maria", label: "kinship", type: "season_episode", episode: "kinship", sideMinutes: 22, endedReason: "paused_too_long",
-    startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:50:00Z",
-    sides: [
-      { side: 1, archivalName: "raw/a.wav", master: m(1320, "aa"), readyName: "ra.wav", ready: { sha512: "ra", sampleRate: 44100, gainDb: 3 }, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:22:00Z" },
-      { side: 2, archivalName: "raw/b.wav", master: m(1300, "bb"), readyName: "rb.wav", ready: { sha512: "rb", sampleRate: 44100, gainDb: 2 }, startedAt: "2027-02-02T19:27:00Z", endedAt: "2027-02-02T19:48:40Z" },
-    ],
-  });
-  assert.equal(r.duration_seconds, 2620);
-  assert.equal(r.type, "Season episode");
-  assert.match(r.format, /2 sides of up to 22 minutes/);
-  assert.deepEqual(r.sides.map((s) => [s.side, s.archival.file, s.archival.sha512, s.record_ready.file]), [["Side A", "raw/a.wav", "aa", "ra.wav"], ["Side B", "raw/b.wav", "bb", "rb.wav"]]);
-  assert.equal(r.sides[0].record_ready.sample_rate, 44100);
-  assert.equal(r.ended.unfinished, true);
+test("kinds of storage: this computer, a cloud, a drive", () => {
+  const folders = [{ label: "Google Drive", path: "/Users/e/Library/CloudStorage/GoogleDrive-e/My Drive", kind: "google-drive" }];
+  assert.equal(storageKind("/Users/e/Library/CloudStorage/GoogleDrive-e/My Drive/vault", folders, "darwin"), "cloud");
+  assert.equal(storageKind("/Volumes/Backup/vault", folders, "darwin"), "drive");
+  assert.equal(storageKind("/Users/e/Desktop/vault", folders, "darwin"), "computer");
+  assert.equal(storageKind("/media/e/USB/vault", [], "linux"), "drive");
 });
 
 test("Google Drive, Dropbox and iCloud folders are found where their apps put them", () => {

@@ -4,13 +4,15 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { audioReport } from "../src/core/report.js";
-import { wavHeader } from "../src/core/wav.js";
+import { bwfHeader, toPcm24 } from "../src/core/wav.js";
 
 async function wav(file, channels, rate, fn, seconds) {
   const n = rate * seconds;
   const s = new Float32Array(n * channels);
   for (let i = 0; i < n; i++) for (let c = 0; c < channels; c++) s[i * channels + c] = fn(i, c);
-  await fsp.writeFile(file, Buffer.concat([wavHeader({ sampleRate: rate, channels, dataBytes: s.byteLength }), Buffer.from(s.buffer)]));
+  const out = Buffer.alloc(s.length * 3);
+  toPcm24(s, out);
+  await fsp.writeFile(file, Buffer.concat([bwfHeader({ sampleRate: rate, channels, frames: n, bext: { description: "test" } }), out]));
 }
 const track = (role, n, processing = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }) => ({ role, info: { processing }, chunks: Array.from({ length: n }, (_, i) => ({ index: i })) });
 

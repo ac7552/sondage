@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
 import { addVersion, readInventory, verifyObject, locate, openObject, INVENTORY_TYPE } from "../src/core/ocfl.js";
-import { premisXml, aboutText } from "../src/core/premis.js";
+import { premisXml, sondageManifest } from "../src/core/premis.js";
 import { execFileSync } from "node:child_process";
 
 const sha = (t) => crypto.createHash("sha512").update(t).digest("hex");
@@ -88,13 +88,13 @@ test("an archive from before (Sittings in v1, no inventory) is adopted as it sta
 
 test("the preservation record is well-formed PREMIS 3 with fixity, formats, events and rights", () => {
   const xml = premisXml({
-    sitting: { seasonKey: "2027-ruiz-eleanor", sitting: 3, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:50:00Z", sides: [{ side: 1, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:22:00Z" }, { side: 2, startedAt: "2027-02-02T19:27:00Z", endedAt: "2027-02-02T19:49:00Z" }] },
+    sitting: { object: "2027-ruiz-eleanor_capsule", entity: "2027-ruiz-eleanor_capsule/x", label: "Voice Capsule, Sitting 03", startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:50:00Z", sides: [{ side: 1, startedAt: "2027-02-02T19:00:00Z", endedAt: "2027-02-02T19:22:00Z" }, { side: 2, startedAt: "2027-02-02T19:27:00Z", endedAt: "2027-02-02T19:49:00Z" }] },
     files: [
-      { logical: "03-sittings/sitting-03/x_master-side-a_2027-02-02.wav", name: "x_master-side-a_2027-02-02.wav", sha512: "a".repeat(128), bytes: 10, side: 1, what: "Side A master <left & right>" },
-      { logical: "03-sittings/sitting-03/x_video-scholar-side-b_2027-02-02.webm", name: "x_video-scholar-side-b_2027-02-02.webm", sha512: "b".repeat(128), bytes: 5, side: 2 },
+      { logical: "02-audio/x_raw-side-a_2027-02-02.wav", name: "x_raw-side-a_2027-02-02.wav", sha512: "a".repeat(128), bytes: 10, side: 1, what: "Side A raw <left & right>" },
+      { logical: "01-documentation/x_technical-manifest_2027-02-02.pdf", name: "x_technical-manifest_2027-02-02.pdf", sha512: "b".repeat(128), bytes: 5 },
     ],
-    people: { fellow: "Eleanor Ruiz", scholar: "Dr. Samuel Reyes" },
-    software: { app: "Sondage desktop app", version: "0.1.0", os: "darwin arm64" },
+    people: { fellow: "Eleanor Ruiz", scholar: "Dr. Samuel Reyes", liaison: "Marco Ruiz" },
+    software: { app: "Sondage Studio", version: "0.1.0", os: "darwin arm64" },
     tracks: [
       { id: "fellow-audio", role: "fellow", kind: "audio", info: { sampleRate: 48000, device: { label: "MacBook Pro Microphone" } }, chunks: [{}, {}], link: "f".repeat(64) },
       { id: "historian-audio", role: "historian", kind: "audio", info: { sampleRate: 48000, device: { label: "Yeti" }, browser: "Chrome 140" }, chunks: [{}, {}, {}], link: "c".repeat(64) },
@@ -108,12 +108,13 @@ test("the preservation record is well-formed PREMIS 3 with fixity, formats, even
   } catch (err) {
     if (err.code !== "ENOENT") throw err;
   }
-  for (const expected of ["fmt/142", "fmt/573", "<premis:messageDigestAlgorithm>SHA-512</premis:messageDigestAlgorithm>", `<premis:messageDigest>${"a".repeat(128)}</premis:messageDigest>`,
+  for (const expected of ["fmt/2", "Broadcast WAVE", "Portable Document Format", "<premis:messageDigestAlgorithm>SHA-512</premis:messageDigestAlgorithm>", `<premis:messageDigest>${"a".repeat(128)}</premis:messageDigest>`,
     "<premis:eventType>capture</premis:eventType>", "<premis:eventType>transfer</premis:eventType>", "<premis:eventType>ingestion</premis:eventType>", "<premis:eventType>fixity check</premis:eventType>",
-    "in 3 pieces", "version v3", "Eleanor Ruiz", "Dr. Samuel Reyes", "Chrome 140", "Yeti", "Side A master &lt;left &amp; right&gt;", "Sondage keeps no copy", "No AI was involved"]) {
-    assert.ok(xml.includes(expected) || xml.includes(expected.replace("No AI", "no AI")), `missing: ${expected}`);
+    "in 3 pieces", "version v3", "BagIt", "Eleanor Ruiz", "Dr. Samuel Reyes", "Marco Ruiz", "Chrome 140", "Yeti", "Side A raw &lt;left &amp; right&gt;", "Sondage holds no copy", "no AI was involved"]) {
+    assert.ok(xml.includes(expected), `missing: ${expected}`);
   }
-  assert.match(aboutText({ seasonKey: "2027-ruiz-eleanor" }), /Channel 1 \(left\): the Senior Fellow/);
+  assert.match(sondageManifest({ object: "2027-ruiz-eleanor_solo", solo: true }), /THIS IS A SOLO ADDENDUM/);
+  assert.doesNotMatch(sondageManifest({ object: "2027-ruiz-eleanor_capsule" }), /SOLO ADDENDUM/);
 });
 
 test("a copy elsewhere is exact, made inventories last, and only adds what's new", async () => {

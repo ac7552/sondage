@@ -42,23 +42,15 @@ contextBridge.exposeInMainWorld("sondage", {
     discard: (sessionId) => call("rec:discard", { sessionId }),
     manifest: (sessionId, context) => call("rec:manifest", { sessionId, context }),
     seal: (sessionId, historianSignature, historianPublicKey) => call("rec:seal", { sessionId, historianSignature, historianPublicKey }),
-    deliver: (args) => call("rec:deliver", args),
+    file: (args) => call("rec:file", args),
     onDeliver: (fn) => ipcRenderer.on("deliver:progress", (_e, msg) => fn(msg)),
-  },
-  // The Senior Fellow's own Dropbox (the cloud copy).
-  storage: {
-    status: () => call("storage:status"),
-    setAppKey: (appKey) => call("storage:setAppKey", { appKey }),
-    connect: () => call("storage:connect"),
-    disconnect: () => call("storage:disconnect"),
-    space: (minutes, video) => call("storage:space", { minutes, video }),
   },
   // The archive's regular check: every file against its SHA-512.
   archive: {
     check: () => call("archive:check"),
     lastCheck: () => call("archive:lastCheck"),
   },
-  // Where Sittings are filed: ideally a folder Google Drive or Dropbox keeps in step.
+  // The Speaker's destinations: where the archive is filed, and every place it's copied.
   folder: {
     status: () => call("folder:status"),
     use: (root) => call("folder:use", { root }),
@@ -66,14 +58,17 @@ contextBridge.exposeInMainWorld("sondage", {
     choose: () => call("folder:choose"),
     addMirror: (root) => call("folder:addMirror", { root }),
     removeMirror: (p) => call("folder:removeMirror", { path: p }),
+    confirm: () => call("folder:confirm"),
+    setLiaison: (p) => call("folder:setLiaison", { path: p }),
+    retry: () => call("destinations:retry"),
   },
-  // Press Further: the vendor's folder of record-ready files, shared from Dropbox.
-  // The Licensed Sound Professional's confirmation, filed in the archive.
-  lsp: { file: (args) => call("lsp:file", args) },
-  order: {
-    send: (order, seasonKey) => call("order:send", { order, seasonKey }),
-    unshare: (orderId, url) => call("order:unshare", { orderId, url }),
-    onProgress: (fn) => ipcRenderer.on("order:progress", (_e, msg) => fn(msg)),
+  // Unplug: Studio closes itself.
+  unplug: () => call("app:unplug"),
+  // The CLS's tools that need the computer: the interview window, Stripe, the PDF.
+  cls: {
+    openRoom: (meetingId) => call("cls:openRoom", { meetingId }),
+    checkout: (quantity) => call("cls:checkout", { quantity }),
+    pickPdf: () => call("cls:pickPdf"),
   },
   // Cloud copies and emails waiting to go out; retried until done.
   outbox: {
