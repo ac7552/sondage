@@ -62,6 +62,10 @@ contextBridge.exposeInMainWorld("sondage", {
     setLiaison: (p) => call("folder:setLiaison", { path: p }),
     retry: () => call("destinations:retry"),
   },
+  // Retired in Studio (Dropbox uploads and vendor folders): kept answering so older
+  // screens don't break.
+  storage: { status: async () => ({ available: false, connected: false }), space: async () => null, connect: async () => { throw new Error("Dropbox isn't part of Sondage Studio."); }, disconnect: async () => true, setAppKey: async () => true },
+  order: { onProgress: () => {}, send: async () => { throw new Error("Vendor orders aren't part of Sondage Studio."); }, unshare: async () => true },
   // Unplug: Studio closes itself.
   unplug: () => call("app:unplug"),
   // The CLS's tools that need the computer: the interview window, Stripe, the PDF.

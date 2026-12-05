@@ -56,11 +56,13 @@ export function parseWavHeader(buf) {
 // a WAV file with a "bext" chunk that says what it is, who made it and when, followed
 // by 24-bit integer PCM. PRONOM fmt/2.
 
-const fixed = (b, off, len, text) => b.write(String(text || "").slice(0, len), off, len, "ascii");
+// bext text fields are ASCII: accents are dropped (María → Maria), other marks become "-".
+const ascii = (text) => String(text || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, "-");
+const fixed = (b, off, len, text) => b.write(ascii(text).slice(0, len), off, len, "ascii");
 
 // bext: { description, originator, reference, date: "YYYY-MM-DD", time: "HH:MM:SS", history }
 export function bwfHeader({ sampleRate, channels, frames, bext }) {
-  const history = Buffer.from(String(bext.history || "") + "\r\n", "ascii");
+  const history = Buffer.from(ascii(bext.history) + "\r\n", "ascii");
   const bextSize = 602 + history.length + ((602 + history.length) % 2);
   const b = Buffer.alloc(8 + bextSize);
   b.write("bext", 0, "ascii");

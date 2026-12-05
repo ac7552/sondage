@@ -64,6 +64,8 @@ and the end-to-end tests under xvfb.
 
 ## The first version: a Sitting
 
+*This describes the build before Sondage Studio; where they differ, [Sondage Studio](#sondage-studio) is current.*
+
 Stephen's first version of Sondage Resounder does one thing: a Certified Legacy Scholar and
 a Senior Fellow meet by audio and video and talk, and the Senior Fellow keeps a
 high-fidelity recording. A Sitting is made **like a cassette** (and like one LP, which is
@@ -139,6 +141,8 @@ two channels can be a fraction of a second apart.
 
 ## The archive: OAIS
 
+*Sondage Studio now keeps one object per kind (capsule, season, solo) under `sondage-archive/aip/`, staged as a BagIt bag in `sondage-archive/sip/`; see [Sondage Studio](#sondage-studio).*
+
 Each Senior Fellow's Sittings are kept the way OAIS (the Open Archival Information System
 reference model, ISO 14721) describes a long-term archive, so they can be read and trusted
 decades from now without Sondage.
@@ -184,94 +188,78 @@ copy is a helper's job for now (Help says what changed); and a fixity check isn'
 recorded back into the archive (it would need a new version each time, so it's kept in the
 app instead).
 
-## Resounder: who does what
+## Sondage Studio
 
-Built on branch `resounder-cls` from Stephen's feedback. Where he hadn't decided, the
-build follows our recommendation, marked **(rec.)** below; each is easy to change.
+Built on branch `sondage-studio` from Stephen's "Sondage Studio: Response to the Build
+Flow". One desktop app, two dashboards: it opens on the **Speaker's** or the **CLS's**,
+depending on who signs in. The Family Liaison has full access to the archive (through
+the destination marked as theirs); the LSP has no access to Studio. Press Further and
+vendors (his questions 14-16) are out of scope for now and switched off.
 
-**The Speaker** (the Senior Fellow) uses the desktop app, in four moments:
+**The Speaker's dashboard** has four steps along the top, their appointments, the stack
+of filed cassettes and how many cassettes are available to them.
 
-1. **Plug In.** The app is signed in once with a setup code from their CLS (**rec.**:
-   eight letters, works once, for 14 days; no password to remember). *Recording
-   destination* lists where every recording is kept: this computer's folder plus at least
-   two more (a Google Drive or Dropbox folder, an external drive, Dropbox) (**rec.**:
-   three in all), and the Family Liaison, who can see the archive folder. Join stays off
-   until all are ticked.
-2. **Record It.** Home shows the next recording (a Voice Capsule, or a Season episode
-   named for one of the Six Frames) and **Join**. Nothing records until the Speaker
-   presses **Record**. **Pause** carries on with the time left on the side; there is no
-   Stop and no Leave while the tape runs. Each side is 22 minutes and stops by itself;
-   the break between sides is a pause. A pause longer than ten minutes ends the cassette
-   there, filed as unfinished (**rec.**). Beeps in the headphones a minute before the end
-   of a side and in the last ten seconds (**rec.**; with headphones they aren't in the
-   recording). Audio only. *Record on your own* makes a private addendum (one channel),
-   as many as the CLS allowed. The archive door shows every recording as a stack of
-   cassettes; there's no playback in the app.
-3. **File Away.** Both voices arrived → filed in the archive → copied to each other place
-   → the Family Liaison can see it → the confirming email (wording pending). The archive's
-   own layout scrolls past while it's filed.
-4. **Press Further.** Information only: what a recording can become (vinyl, cassette,
-   thumb drive, bound transcript) (**rec.**: partners are placeholders until Stephen names
-   them). The CLS orders; the Speaker presses nothing.
+1. **Plug In.** Signed in once with a setup code from their CLS. *Destinations* lists
+   where every cassette is kept: at least **three**, on at least **two kinds** of
+   storage (this computer, a cloud folder such as Google Drive or Dropbox, an external
+   drive), and **one marked as the Family Liaison's**. Record It stays off until that
+   holds.
+2. **Record It.** *Join the interview* (an issued cassette and an appointment), or
+   *Record a Solo addendum* (also needs an issued cassette; one channel). The cassette is
+   44 minutes, two sides of 22. A level meter shows the microphone. One minute before
+   the end of each side, a beep in the headphones only. Side A stops by itself; the break
+   between sides is a pause of up to 10 minutes, and the Speaker may pause for up to 10
+   minutes at a time. **When a pause runs out, recording carries on by itself** (our
+   reading; Stephen didn't say). The recorder stops by itself at 44 minutes. **Stop**
+   before then asks first: "This could be the end of the recording. Are you ready to
+   file it?" Any use of a cassette spends a whole credit.
+3. **File Away.** One step per destination, then **Saved**, shown only when every
+   destination's copy has passed its SHA-512 check; then the staging folder is cleared.
+   If a copy fails, it says which and offers to try again. A filing email goes to the
+   Speaker with the Family Liaison copied.
+4. **Unplug.** Closes the app.
 
-**What's filed, per recording** (`core/sitting.js`, `core/producer.js`):
+**The CLS's dashboard** has five tools:
+
+| Tool | What it does |
+| --- | --- |
+| Schedule an Interview | Date, time and time zone, up to 6 at once. Emails: confirmation, 24 hours before, 1 hour before (`bin/rails studio:reminders`, run every 5 minutes) |
+| Buy a Cassette | $50 each or $400 for ten, through Stripe Checkout (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`; webhook at `/stripe/webhook`) |
+| Issue a Cassette | Gives one of the CLS's cassettes to a Speaker (Capsule, a Season episode named for one of the Six Frames, or Solo). Also adds a Speaker and makes their setup code |
+| Establish Metadata | Per cassette. The Speaker's date of birth, location and biography; the CLS's name, certification number and expiry, degrees, and the technical manifest (PDF). Filled in automatically: when it was conducted, and the Sondage manifest |
+| Log On to Interview | Opens the interview room in its own window, signed in |
+
+**What's filed.** Audio is Broadcast WAVE (with a `bext` chunk), 24-bit integer PCM at
+48 kHz; a microphone that can't give 48 kHz is converted with a band-limited
+(windowed-sinc) resampler. Each cassette is first made into a BagIt bag in
+`sondage-archive/sip/` (the SIP), checked, then ingested as a new version of the
+Speaker's OCFL object in `sondage-archive/aip/` (the AIP), with one object per kind:
+`{year}-{surname}-{given}_capsule`, `_season`, `_solo`. The year is that of the object's
+first Sitting.
 
 ```
-03-sittings/formation/
-  raw/2027-ruiz-eleanor_formation_archival-side-a_2027-02-02.wav   AIP: exactly as recorded
-  raw/2027-ruiz-eleanor_formation_archival-side-b_2027-02-02.wav
-  2027-ruiz-eleanor_formation_record-ready-side-a_2027-02-02.wav   DIP: what vendors use
-  2027-ruiz-eleanor_formation_record-ready-side-b_2027-02-02.wav
-  2027-ruiz-eleanor_formation_sitting-record_2027-02-02.json
-  2027-ruiz-eleanor_formation_premis_2027-02-02.xml
-  2027-ruiz-eleanor_formation_lsp-confirmation_2027-02-02.json     (a later version)
+sondage-archive/aip/2027-ruiz-eleanor_season/v1/content/
+  01-documentation/2027-ruiz-eleanor_season-formation_sitting-01_technical-manifest_2027-02-02.pdf
+  01-documentation/2027-ruiz-eleanor_season-formation_sitting-01_sondage-manifest_2027-02-02.txt
+  02-audio/2027-ruiz-eleanor_season-formation_sitting-01_raw-side-a_2027-02-02.wav
+  02-audio/2027-ruiz-eleanor_season-formation_sitting-01_mix-side-a_2027-02-02.wav
+  02-audio/...side-b...
+  03-records/2027-ruiz-eleanor_season-formation_sitting-01_sitting-record_2027-02-02.json
+  03-records/2027-ruiz-eleanor_season-formation_sitting-01_metadata_2027-02-02.json
+  03-records/2027-ruiz-eleanor_season-formation_sitting-01_audio-report_2027-02-02.json
+  03-records/2027-ruiz-eleanor_season-formation_sitting-01_premis_2027-02-02.xml
 ```
 
-The archival file is 32-bit float at the rate recorded, the Speaker left and the Scholar
-right. The record-ready file has both voices centred, raised so the loudest moment is
--1 dBFS, converted to 44.1 kHz 24-bit with a band-limited (windowed-sinc) resampler
-(**rec.**: the names "archival" and "record-ready", and 44.1 kHz for the DIP while the AIP
-keeps the native rate). Voice Capsules and addenda are numbered (`voice-capsule-01`,
-`addendum-03`) (**rec.**). A 44-minute recording is about 1 GB archival and 0.7 GB
-record-ready, so a 2 GB thumb drive holds the record-ready files and their record (**rec.**).
+`raw` is the Speaker left and the Scholar right, as recorded (a Solo addendum: one
+channel). `mix` has both voices centred, raised so the loudest moment is -1 dBFS.
+The PREMIS 3 record covers capture, the bag, ingestion and fixity, with PRONOM
+identifiers (BWF fmt/2, PDF). If the metadata isn't complete when the cassette is filed,
+the cassette is still filed, and the metadata follows as a later version.
 
-**The Certified Legacy Scholar** (an independent contractor) uses *My practice* on the
-website: add a Speaker and their details (in-app intake, **rec.** in place of Typeform),
-name the Family Liaison and tick when the archive folder is shared with them (**rec.**:
-shared from the Speaker's computer through Google Drive or Dropbox; the CLS confirms it),
-make a setup code, book recordings with Press Further add-ons, reschedule or cancel, and
-allow private addenda (the CLS sees only that one exists). **Credits (rec.):** one credit
-per recording; reserved when booked, spent at the first Record, released if cancelled
-before then; each addendum allowed reserves one. Bought with Stripe Checkout
-(`STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`; webhook at
-`/stripe/webhook`), or granted by Sondage (Invite → Grant credits). A lapsed certification
-stops the practice until renewed (`bin/rails certifications:expire`, daily).
-
-**The Licensed Sound Professional** reviews each recording's **audio report**, made on the
-Speaker's computer as it's filed (`core/report.js`): format, that the browser's processing
-was off, that every 10-second piece arrived, levels and clipping per voice, and how much
-sound is above 10 kHz (a compressed or muffled recording has almost none). Each check
-says ok, look or problem. They confirm, or ask for attention with a note, on the *Sound
-checks* page; the app files their word in the archive as a new version (**rec.**: they
-review this evidence per recording and listen only where it says look or problem, rather
-than listen to every recording in full).
-
-**Vendors** get one folder per order, shared from the Speaker's Dropbox, view-only, with
-only the record-ready files and an order sheet; the link comes down once they have the
-files (**rec.**: access through a shared folder rather than the vendor signing in to the
-Speaker's cloud). Sondage never holds a recording.
-
-## Press Further: vendor orders
-
-Switched on with `producer_orders`. The CLS chooses add-ons when booking (vinyl, cassette,
-thumb drive, bound transcript; no VHS) and a vendor. Once the recording is filed, the
-Speaker's app makes the vendor's folder from the record-ready files, beside the archive
-(never inside it), checks each against the record's SHA-512, puts it in their Dropbox,
-shares that one folder view-only and tells Sondage, which emails the vendor. The vendor
-works through their order page (received, made, posted, deleted their copy); the link
-comes down when they have the files. Without a Dropbox connection the folder is ready on
-the computer for a helper to share. Sharing needs the Dropbox app's `sharing.write`
-permission.
+**Open points:** the Technical Specification (Dec 1) wasn't to hand, so the archive is
+built from Stephen's response; "mix" as the role name; the Sondage manifest wording is a
+placeholder; a cloud destination can only be checked on this computer's disk (its own
+app uploads it); the CLS's copy of the emails.
 
 ## Feature switches
 

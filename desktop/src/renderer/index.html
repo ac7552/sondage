@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' blob: mediastream: sondage-media:; connect-src 'self' ws: wss: http: https:;" />
-  <title>Sondage</title>
+  <title>Sondage Studio</title>
   <link rel="stylesheet" href="fonts.css" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="timeline.css" />
@@ -22,9 +22,23 @@
       <button data-go="settings" class="navlink">Help</button>
       <button id="sign-out" class="navlink signout">Sign out</button>
     </nav>
+    <button id="studio-signout" class="navlink signout" hidden>Sign out</button>
   </header>
+  <!-- The Speaker's four steps, always in view while they work. -->
+  <ol class="studio-steps" id="studio-steps" hidden></ol>
 
   <main id="app">
+
+    <!-- ============ Sondage Studio: the Speaker's dashboard ============ -->
+    <section class="view" id="view-speaker" hidden><div class="page wide" id="speaker-body"></div></section>
+
+    <!-- ============ Sondage Studio: the CLS's five tools ============ -->
+    <section class="view" id="view-cls" hidden>
+      <div class="cls-layout">
+        <nav class="cls-tools" id="cls-tools"></nav>
+        <div class="cls-body" id="cls-body"></div>
+      </div>
+    </section>
 
     <!-- ============ Sign in ============ -->
     <section class="view" id="view-signin" hidden>
@@ -252,6 +266,12 @@
           <p class="timer" id="timer" hidden>0:00</p>
           <p class="saved" id="saved-line" hidden>Saved safely on this computer ✓</p>
           <p class="small pause-left" id="pause-left" hidden></p>
+          <div class="level" id="level-meter" aria-label="Microphone level"></div>
+          <div class="stop-confirm" id="stop-confirm" hidden role="dialog" aria-labelledby="stop-q">
+            <p id="stop-q"><b>Stop early?</b> This could be the end of the recording. Are you ready to file it?</p>
+            <p class="small">The cassette counts as used either way.</p>
+            <div class="buttons"><button class="danger" id="stop-yes">Stop and file it</button><button id="stop-no">Keep recording</button></div>
+          </div>
           <div class="console-foot">
             <button class="danger" id="end-rec" hidden>Stop and save</button>
             <button class="record" id="start-rec" hidden>Record</button>
@@ -271,6 +291,8 @@
         <canvas class="save-scene" id="save-scene" hidden aria-hidden="true"></canvas>
         <!-- First version: what's being filed, scrolling past like a card catalogue. -->
         <div class="archive-scroll" id="archive-scroll" hidden aria-hidden="true"><div class="archive-scroll-inner" id="archive-scroll-inner"></div></div>
+        <!-- Studio: the stack of tapes, where the new one lands once every copy has passed. -->
+        <div class="stack" id="seal-stack" hidden></div>
         <div class="progress" aria-hidden="true"><div id="seal-bar"></div></div>
         <ol class="seal-steps" id="seal-steps"></ol>
         <div class="buttons" id="seal-nudge" hidden>

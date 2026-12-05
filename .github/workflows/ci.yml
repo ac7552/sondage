@@ -70,29 +70,22 @@ jobs:
       - name: Download the Electron runtime
         working-directory: desktop
         run: node node_modules/electron/install.js
-      - name: First version - a Sitting, start to finish, with every extra feature off
+      - name: Sondage Studio - a Speaker records a cassette, files it, then a Solo addendum
         working-directory: e2e
         env:
           CHROME: /usr/bin/google-chrome
         run: |
           node make-camera.mjs
-          SONDAGE_FEATURES= SIDE_MINUTES=0.25 PAUSE_LIMIT=15 DROPBOX_APP_KEY=test-app-key node server.mjs > server-sitting.log 2>&1 &
+          SONDAGE_FEATURES= SIDE_MINUTES=0.25 PAUSE_LIMIT=6 STUDIO_CASSETTE=season,solo node server.mjs > server-sitting.log 2>&1 &
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
-          CLOUD=1 xvfb-run -a node e2e-sitting.mjs
+          xvfb-run -a node e2e-sitting.mjs
           kill %1
-      - name: Premium - a vinyl record of that Sitting, shared from Dropbox and taken down
+      - name: Sondage Studio - the CLS's five tools
         working-directory: e2e
         run: |
-          SONDAGE_FEATURES=producer_orders ORDER=vinyl MEETING_STATUS=sealed DROPBOX_APP_KEY=test-app-key node server.mjs > server-order.log 2>&1 &
+          SONDAGE_FEATURES= CASSETTES=2 node server.mjs > server-cls.log 2>&1 &
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
-          xvfb-run -a node e2e-order.mjs
-          kill %1
-      - name: First version - Sittings kept in a Google Drive folder
-        working-directory: e2e
-        run: |
-          SONDAGE_FEATURES= node server.mjs > server-folder.log 2>&1 &
-          for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 1; done
-          xvfb-run -a node e2e-folder.mjs
+          xvfb-run -a node e2e-cls.mjs
           kill %1
       - name: Every feature on - interview, recovery on a new computer, and an heir
         working-directory: e2e

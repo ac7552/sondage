@@ -1,8 +1,8 @@
 {
   "name": "sondage-desktop",
-  "productName": "Sondage",
+  "productName": "Sondage Studio",
   "version": "0.1.0",
-  "description": "Sondage desktop app for the Senior Fellow: raw local recording, sealing and the sovereign vault.",
+  "description": "Sondage Studio: the desktop app for Speakers and Certified Life Stenographers. Records, files and keeps every cassette.",
   "type": "module",
   "main": "src/main/main.js",
   "bin": {
@@ -30,13 +30,13 @@
     "electron-builder": "^26.18.0",
     "three": "^0.186.1"
   },
-  "sondageServerUrl": "",
+  "sondageServerUrl": "https://sondagestudio.com",
   "author": {
     "name": "Sondage"
   },
   "build": {
     "appId": "com.sondage.desktop",
-    "productName": "Sondage",
+    "productName": "Sondage Studio",
     "copyright": "Sondage",
     "directories": {
       "output": "dist",

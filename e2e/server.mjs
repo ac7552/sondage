@@ -14,7 +14,7 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 const users = {
   fellow: { id: 3, name: "Eleanor Ruiz", email: "eleanor@sondage.test", role: "fellow", password: "sondage-demo-2026", signing_public_key: null },
-  historian: { id: 2, name: "Dr. Samuel Reyes", email: "historian@sondage.test", role: "historian", signing_public_key: null },
+  historian: { id: 2, name: "Dr. Samuel Reyes", email: "historian@sondage.test", role: "historian", password: "sondage-demo-2026", signing_public_key: null },
 };
 const fellow = { id: 1, age_recipient: null };
 // Features switched on, like the web app's SONDAGE_FEATURES. "all" (the default here)
@@ -183,6 +183,71 @@ async function dropboxStandin(req, res, p) {
   return json(res, 404, { error_summary: `not in the stand-in: ${p}` });
 }
 
+// ---- Sondage Studio state
+const studio = {
+  bank: +(process.env.CASSETTES ?? 3),
+  cassettes: [],
+  appointments: [],
+  emails: [],
+  checkouts: [],
+  extraSpeakers: [],
+};
+const FRAMES = ["habitus", "formation", "vocation", "avocation", "kinship", "contemplation"];
+const KINDS = { capsule: "Voice Capsule", season: "Season", solo: "Solo addendum" };
+function issueCassette(kind = "capsule", episode = null) {
+  const number = studio.cassettes.filter((c) => c.kind === kind).length + 1;
+  const c = { id: 500 + studio.cassettes.length + 1, kind, episode: kind === "season" ? episode || "formation" : null, number, status: "issued",
+    label: `${KINDS[kind]}${kind === "season" ? ` · ${(episode || "formation")[0].toUpperCase()}${(episode || "formation").slice(1)}` : ""}, Sitting ${String(number).padStart(2, "0")}`,
+    metadata: { speaker_birthdate: null, speaker_location: null, speaker_biography: null, cls_name: users.historian.name, cls_certification_number: "CLS-0007", cls_certification_expires_on: "2027-12-31", cls_degrees: "PhD" }, pdf: null };
+  studio.cassettes.push(c);
+  return c;
+}
+function metadataFields(c) {
+  const m = c.metadata;
+  return { cassette: c.label, kind: KINDS[c.kind], episode: c.episode, sitting: c.number,
+    speaker: { name: users.fellow.name, date_of_birth: m.speaker_birthdate, location_during_interview: m.speaker_location, biography: m.speaker_biography },
+    cls: { name: m.cls_name, certification_number: m.cls_certification_number, certification_expires: m.cls_certification_expires_on, degrees: m.cls_degrees } };
+}
+// "2027-02-02" "10:00" "America/New_York" → ISO, using the zone's offset at that moment.
+function zonedIso(date, time, zone) {
+  const guess = Date.parse(`${date}T${time}:00Z`);
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone || "UTC", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(guess).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return new Date(guess + (guess - asUtc)).toISOString();
+}
+const cassetteJson = (c) => ({ id: c.id, kind: c.kind, episode: c.episode, sitting: c.number, label: c.label, status: c.status, metadata_complete: !!c.pdf, speaker: { id: 1, name: users.fellow.name } });
+const apptJson = (a) => ({ id: a.id, scheduled_at: a.scheduled_at, time_zone: a.time_zone, speaker: { id: 1, name: users.fellow.name }, cls: { name: users.historian.name }, status: "scheduled" });
+const allAppointments = () => [...(meeting.status === "scheduled" ? [{ id: meeting.id, scheduled_at: meeting.scheduled_at, time_zone: "America/New_York" }] : []), ...studio.appointments];
+function speakerDashboard() {
+  return {
+    role: "speaker", user: { id: users.fellow.id, name: users.fellow.name, email: users.fellow.email },
+    speaker: { name: users.fellow.name, surname: "Ruiz", given: "Eleanor", liaison: { name: "Marco Ruiz", email: "marco@example.com", relationship: "son" } },
+    cls: { name: users.historian.name },
+    appointments: allAppointments().map(apptJson),
+    cassettes_in_hand: studio.cassettes.filter((c) => c.status === "issued").map(cassetteJson),
+    filed: studio.cassettes.filter((c) => c.status === "filed").map(cassetteJson),
+    sitting: { side_minutes: sideMinutes, sides, pause_limit_seconds: +(process.env.PAUSE_LIMIT || 600), destinations_required: 3 },
+  };
+}
+function clsDashboard() {
+  return {
+    role: "cls", user: { id: users.historian.id, name: users.historian.name, email: users.historian.email },
+    cls: { name: users.historian.name, certification_number: "CLS-0007", certification_expires_on: "2027-12-31", degrees: "PhD", certified: true },
+    cassettes_in_bank: studio.bank,
+    prices: { one_cents: 5000, ten_cents: 40000, online: true },
+    speakers: [{ id: 1, name: users.fellow.name, email: users.fellow.email, given: "Eleanor", surname: "Ruiz", liaison: "Marco Ruiz", cassettes_in_hand: studio.cassettes.filter((c) => c.status === "issued").length, filed: studio.cassettes.filter((c) => c.status === "filed").length }, ...studio.extraSpeakers],
+    cassettes: studio.cassettes.map(cassetteJson).reverse(),
+    appointments: allAppointments().map(apptJson),
+    frames: FRAMES,
+  };
+}
+if (process.env.STUDIO_CASSETTE) for (const k of process.env.STUDIO_CASSETTE.split(",")) {
+  const c = issueCassette(k, "formation");
+  c.metadata = { speaker_birthdate: "1941-03-02", speaker_location: "Boston, Massachusetts", speaker_biography: "Taught school for forty years.", cls_name: users.historian.name, cls_certification_number: "CLS-0007", cls_certification_expires_on: "2027-12-31", cls_degrees: "PhD" };
+  c.pdf = Buffer.from("%PDF-1.4\n% Sondage technical manifest (test)\n");
+  c.pdfName = "technical-manifest.pdf";
+}
+
 const authed = (req) => tokens.has((req.headers.authorization || "").replace("Bearer ", ""));
 
 const server = http.createServer(async (req, res) => {
@@ -202,7 +267,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === "/api/v1/session" && req.method === "POST") {
     const b = await body(req);
-    const u = [users.fellow, users.heir].find((x) => x.email === b.email && x.password === b.password);
+    const u = [users.fellow, users.heir, users.historian].find((x) => x && x.email === b.email && x.password === b.password);
     if (!u) return json(res, 401, { error: "That email and password don't match." });
     const t = crypto.randomBytes(20).toString("hex");
     tokens.set(t, u.role);
@@ -211,6 +276,75 @@ const server = http.createServer(async (req, res) => {
   }
   if (p.startsWith("/api/") && !authed(req)) return json(res, 401, { error: "Please sign in again." });
   if (p === "/api/v1/session" && req.method === "DELETE") return json(res, 204, {});
+  // ---- Sondage Studio (mirrors Api::V1::StudioController and friends)
+  const role = tokens.get((req.headers.authorization || "").replace("Bearer ", ""));
+  if (p === "/api/v1/studio") return json(res, 200, role === "historian" ? clsDashboard() : speakerDashboard());
+  if (p === "/api/v1/appointments" && req.method === "POST") {
+    const b = await body(req);
+    if (!Array.isArray(b.slots) || b.slots.length < 1 || b.slots.length > 6) return json(res, 422, { error: "Schedule between one and 6 interviews at a time." });
+    const made = b.slots.map((sl) => {
+      const a = { id: 200 + studio.appointments.length + 1, scheduled_at: zonedIso(sl.date, sl.time, sl.time_zone), time_zone: sl.time_zone };
+      studio.appointments.push(a);
+      studio.emails.push({ to: users.fellow.email, subject: `Your interview with ${users.historian.name} on ${sl.date}` });
+      return a;
+    });
+    log(`scheduled ${made.length} interview(s); the Speaker is emailed`);
+    return json(res, 201, { appointments: made });
+  }
+  let sm;
+  if ((sm = p.match(/^\/api\/v1\/appointments\/(\d+)$/)) && req.method === "DELETE") {
+    studio.appointments = studio.appointments.filter((a) => String(a.id) !== sm[1]);
+    return json(res, 200, { ok: true });
+  }
+  if (p === "/api/v1/cassettes/checkout" && req.method === "POST") {
+    const b = await body(req);
+    studio.checkouts.push(b.quantity);
+    return json(res, 200, { url: `http://localhost:3999/test/stripe?quantity=${b.quantity}` });
+  }
+  if (p === "/api/v1/cassettes" && req.method === "POST") {
+    const b = await body(req);
+    if (studio.bank < 1) return json(res, 422, { error: "You have no cassettes left. Buy more first." });
+    studio.bank -= 1;
+    const c = issueCassette(b.kind, b.episode);
+    log(`issued ${c.label}; ${studio.bank} left in the bank`);
+    return json(res, 201, { cassette: { id: c.id, label: c.label }, cassettes_in_bank: studio.bank });
+  }
+  if (p === "/api/v1/speakers" && req.method === "POST") {
+    const b = await body(req);
+    studio.extraSpeakers.push({ id: 10 + studio.extraSpeakers.length, name: b.speaker?.name, email: b.speaker?.email, cassettes_in_hand: 0, filed: 0 });
+    return json(res, 201, { speaker: { id: 10, name: b.speaker?.name }, setup_code: "WXYZ-6789" });
+  }
+  if ((sm = p.match(/^\/api\/v1\/speakers\/(\d+)\/setup_code$/))) return json(res, 200, { setup_code: "WXYZ-6789" });
+  if ((sm = p.match(/^\/api\/v1\/cassettes\/(\d+)\/(metadata|technical_manifest|started|filed)$/))) {
+    const c = studio.cassettes.find((x) => String(x.id) === sm[1]);
+    if (!c) return json(res, 404, { error: "Not found" });
+    if (sm[2] === "metadata" && req.method === "PATCH") {
+      const b = await body(req);
+      Object.assign(c.metadata, b.metadata || {});
+      if (b.technical_manifest?.base64) { c.pdf = Buffer.from(b.technical_manifest.base64, "base64"); c.pdfName = b.technical_manifest.name; }
+      log(`metadata saved for ${c.label}${c.pdf ? " (with the technical manifest)" : ""}`);
+    }
+    if (sm[2] === "metadata") return json(res, 200, { fields: metadataFields(c), complete: !!c.pdf && Object.values(c.metadata).every(Boolean), technical_manifest: c.pdf ? c.pdfName : null, purged: !!c.purged });
+    if (sm[2] === "technical_manifest") {
+      if (!c.pdf) return json(res, 404, { error: "Not found" });
+      res.writeHead(200, { "Content-Type": "application/pdf" });
+      return res.end(c.pdf);
+    }
+    if (sm[2] === "started") { if (c.status === "issued") { c.status = "recording"; log(`${c.label}: the Speaker pressed Record (the cassette is used)`); } return json(res, 200, { ok: true }); }
+    const b = await body(req);
+    if (c.status !== "filed") {
+      c.status = "filed";
+      c.filed = b;
+      if (c.kind !== "solo") meeting.status = "sealed";
+      c.purged = true;
+      c.metadata.speaker_biography = null;
+      c.pdf = null;
+      studio.emails.push({ to: users.fellow.email, cc: "marco@example.com", subject: "Your recording is filed" });
+      log(`${c.label} filed (${b.ended_reason}); emailed the Speaker, copy to the Family Liaison; Sondage's copy of the metadata deleted`);
+    }
+    return json(res, 200, { ok: true });
+  }
+  if (p === "/api/v1/web_login" && req.method === "POST") return json(res, 200, { url: "http://localhost:3999/room" });
   if (p === "/api/v1/me") {
     return json(res, 200, {
       user: { id: 3, name: users.fellow.name, email: users.fellow.email, role: "fellow" },
@@ -321,6 +455,14 @@ const server = http.createServer(async (req, res) => {
     return json(res, 201, { interview: { ...a, historian: null } });
   }
   if (p === "/test/reports") return json(res, 200, { reports, meeting, addenda });
+  if (p === "/test/studio") return json(res, 200, { ...studio, cassettes: studio.cassettes.map(({ pdf, ...c }) => ({ ...c, hasPdf: !!pdf })) });
+  if (p === "/test/studio/issue" && req.method === "POST") {
+    const b = await body(req);
+    const c = issueCassette(b.kind, b.episode);
+    if (b.metadata) Object.assign(c.metadata, b.metadata);
+    if (b.pdf) { c.pdf = Buffer.from("%PDF-1.4\n% Sondage technical manifest (test)\n"); c.pdfName = "technical-manifest.pdf"; }
+    return json(res, 200, { id: c.id });
+  }
   // Stands in for the LSP pressing Confirm on their page.
   if (p === "/test/lsp" && req.method === "POST") {
     const b = await body(req);

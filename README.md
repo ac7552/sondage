@@ -1,21 +1,17 @@
-# Sondage — proof of concept
+# Sondage Studio — proof of concept
 
 A life-history interview between a Senior Fellow and a historian, recorded on the
 Fellow's own computer exactly as it sounded, sealed so any change is detectable, and
 encrypted so only the Fellow can open it. Around it: a life timeline, a journal, and
 a way to get recordings back on a new computer or to an heir.
 
-**Right now it runs as the first version, Sondage Resounder:** the Speaker (the Senior
-Fellow) presses **Join**, then **Record**, on a cassette recorder on their screen. Side A
-records for up to 22 minutes and stops by itself; they can **Pause**; after a break, they
-press Record for Side B. For each side, an archival recording (the Speaker left, the Scholar
-right, 32-bit float WAV, exactly as recorded) and a record-ready one (both voices centred,
-44.1 kHz 24-bit) are filed in the Speaker's archive, kept as an OAIS-style archive (an OCFL
-object per Season, a version per recording, a PREMIS preservation record, checked daily)
-and copied to at least two more places. A Licensed Sound Professional checks each
-recording's audio report, and a confirming email goes out. The Scholar keeps no copy.
-The Certified Legacy Scholar runs their practice on the website (Speakers, setup codes,
-bookings, credits). Audio only. Everything else is still here, behind
+**Right now it runs as Sondage Studio:** one desktop app with two dashboards. The
+**Speaker** goes through four steps (Plug In, Record It, File Away, Unplug) and records a
+44-minute cassette, two sides of 22, filed as Broadcast WAVE (24-bit, 48 kHz) into an OAIS
+archive (BagIt in, OCFL out, PREMIS 3, SHA-512) and copied to at least three places on two
+kinds of storage, one of them the Family Liaison's. The **CLS** has five tools: Schedule an
+Interview, Buy a Cassette, Issue a Cassette, Establish Metadata and Log On to Interview.
+[Details](docs/how-it-works.md#sondage-studio). Everything else is still here, behind
 [feature switches](docs/how-it-works.md#feature-switches), off by default.
 
 ### Sondage in action
@@ -55,22 +51,16 @@ Demo accounts, password `sondage-demo-2026`: `admin@sondage.test`,
 the desktop app).
 
 **A demo recording:** start the web app with `SIDE_MINUTES=10 bin/rails server` (two sides of
-ten minutes; 22 by default). As the Scholar (`historian@sondage.test`, *My practice*), open
-Eleanor's recording and press **Join** in the room. In the desktop app, sign in with the
-setup code the seeds print (or as a helper with Eleanor's email), and press **Join**, then
-**Record**: Side A stops by itself, and Eleanor presses **Record** for Side B. Who does what,
-and which parts are our recommendations: [Resounder](docs/how-it-works.md#resounder-who-does-what). The files appear in `vault`
-on the desktop, or in `My Drive/vault` if Google Drive for desktop is installed and was
-chosen on first sign-in.
-`SONDAGE_FEATURES=producer_orders` adds Press Further: a vendor makes a vinyl record,
-cassette, thumb drive or bound transcript from the record-ready copy the app shares from
-the Speaker's Dropbox ([details](docs/how-it-works.md#press-further-vendor-orders); the
-vendor signs in as `producer@sondage.test`). `SONDAGE_FEATURES=all` switches every
-earlier feature back on.
+ten minutes; 22 by default). In the desktop app, sign in as `historian@sondage.test` for the
+CLS's dashboard: buy or issue a cassette to Eleanor, fill in its metadata, schedule the
+interview and use *Log On to Interview*. Sign in to a second copy of the app with Eleanor's
+setup code for the Speaker's dashboard: set the destinations, then **Join the interview**
+and **Record**. [Who does what](docs/how-it-works.md#sondage-studio).
 
 Tests: `npm test` in `desktop/`, `bin/rails test` in `web/`, and in `e2e/`
-`SONDAGE_FEATURES= SIDE_MINUTES=0.25 PAUSE_LIMIT=15 node server.mjs &` then `node e2e-sitting.mjs` (and
-`e2e-folder.mjs`) for the first version. For the full set,
+`SONDAGE_FEATURES= SIDE_MINUTES=0.25 PAUSE_LIMIT=6 STUDIO_CASSETTE=season,solo node server.mjs &` then
+`node e2e-sitting.mjs` (the Speaker), and `SONDAGE_FEATURES= CASSETTES=2 node server.mjs &` then
+`node e2e-cls.mjs` (the CLS). For the full set,
 `node server.mjs &` then `node e2e-call.mjs` (under `xvfb-run` on Linux). CI runs all of
 them, plus checks that the shared copies and published script hashes are current.
 

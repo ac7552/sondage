@@ -1,18 +1,17 @@
-// End to end, the first version (Sondage Resounder), as it would happen:
-//   The Speaker signs in with the setup code from their Legacy Scholar. Their Recording
-//   destination has three places and their Family Liaison, so Join is on. The Scholar
-//   joins from the browser. Nothing records until the Speaker presses Record. Part-way
-//   through Side A they press Pause, then Record again; Side A stops by itself. After a
-//   break, the Speaker presses Record for Side B; it stops by itself, and the recording
-//   is filed away: each side's archival file (raw, one voice per channel) and
-//   record-ready file (both voices centred, 44.1 kHz), the record and the preservation
-//   record, as a new version of the Speaker's archive, copied to every other place. The
-//   audio report goes to Sondage for the Licensed Sound Professional; their confirmation
-//   comes back and is filed beside the recording. Then the Speaker records a private
-//   addendum on their own, pauses, and doesn't come back: the cassette is filed unfinished.
+// End to end: Sondage Studio, the Speaker's four steps (Stephen's response, Dec 2, 2026).
+//   The Speaker signs in with a setup code. Plug In: three destinations on two kinds of
+//   storage (this computer and two cloud folders), one of them the Family Liaison's,
+//   confirmed. Record It: a cassette is in hand (issued by the CLS), so they Join the
+//   interview; the CLS joins from the browser. The Speaker presses Record, Pause; the
+//   pause runs out and recording carries on by itself. Side A stops by itself; the pause
+//   between sides runs out and Side B starts by itself. Stop asks first ("Keep
+//   recording"). Side B stops at the end of the cassette. File Away: raw and mix for
+//   each side (Broadcast WAVE, 24-bit, 48 kHz), the CLS's metadata and technical
+//   manifest, the records, a BagIt bag, then a new OCFL version in aip/, copied to each
+//   destination and checked; only then "Saved". Unplug closes Studio. Opened again, the
+//   Speaker records a Solo addendum and presses Stop early.
 //
-// Run the stand-in server with every extra feature off, short sides and a short pause limit:
-//   SONDAGE_FEATURES= SIDE_MINUTES=0.25 PAUSE_LIMIT=15 node server.mjs &
+//   SONDAGE_FEATURES= SIDE_MINUTES=0.25 PAUSE_LIMIT=6 STUDIO_CASSETTE=season,solo node server.mjs &
 //   node e2e-sitting.mjs
 import { _electron as electron, chromium } from "playwright-core";
 import fs from "node:fs";
@@ -22,299 +21,204 @@ import crypto from "node:crypto";
 const SP = path.dirname(new URL(import.meta.url).pathname);
 const OUT = path.join(SP, "out");
 const DESK = path.resolve(SP, "../desktop");
+const home = path.join(OUT, "sitting-home");
 const archive = path.join(OUT, "sitting-desktop", "vault");
-// Two more places on the Recording destination: a second synced folder and an external drive.
-const mirrors = [path.join(OUT, "sitting-desktop", "Google Drive", "vault"), path.join(OUT, "sitting-desktop", "Backup Drive", "vault")];
+const drive = path.join(home, "Google Drive", "My Drive", "vault");
+const dropbox = path.join(home, "Dropbox", "vault");
 const userData = path.join(OUT, "sitting-userdata");
-for (const p of [path.join(OUT, "sitting-desktop"), userData]) fs.rmSync(p, { recursive: true, force: true });
-fs.mkdirSync(OUT, { recursive: true });
-for (const m of mirrors) fs.mkdirSync(m, { recursive: true });
-// CLOUD=1: this computer is connected to a stand-in Dropbox (served by server.mjs), and
-// the archive's cloud copy is checked too.
-const CLOUD = !!process.env.CLOUD;
-if (CLOUD) {
-  fs.rmSync(path.join(OUT, "dropbox"), { recursive: true, force: true });
-  fs.mkdirSync(userData, { recursive: true });
-  fs.writeFileSync(path.join(userData, "dropbox.plain"), JSON.stringify({ refreshToken: "standin-refresh", accountId: "dbid:standin", email: "eleanor@example.com", name: "Eleanor Ruiz" }));
-}
+for (const p of [path.join(OUT, "sitting-desktop"), userData, home]) fs.rmSync(p, { recursive: true, force: true });
+for (const p of [archive, drive, dropbox]) fs.mkdirSync(p, { recursive: true });
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, `sitting-${name}.png`) });
 const step = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
 const fail = (m) => { throw new Error(m); };
 const server = (p, opts) => fetch(`http://localhost:3999${p}`, opts).then((r) => r.json());
 const sha512 = (f) => crypto.createHash("sha512").update(fs.readFileSync(f)).digest("hex");
+const now = new Date();
+const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
-// ---------------------------------------------------------------- the Speaker signs in with their code
-const app = await electron.launch({
-  executablePath: path.join(DESK, "node_modules/electron/dist/electron"),
-  args: [DESK, "--no-sandbox"],
-  env: { ...process.env, SONDAGE_USER_DATA: userData, SONDAGE_FAKE_MEDIA: "1", SONDAGE_SERVER_URL: "http://localhost:3999", SONDAGE_ARCHIVE_DIR: archive, SONDAGE_MIRRORS: mirrors.join(":"), SONDAGE_TSA_URL: "", ...(CLOUD ? { SONDAGE_DROPBOX_URL: "http://localhost:3999/dbx" } : {}) },
-});
-const win = await app.firstWindow();
-win.on("pageerror", (e) => console.log("SPEAKER PAGEERROR", e.message));
-win.on("console", (m) => !/favicon/.test(m.text()) && (m.type() === "error" || process.env.VERBOSE) && console.log("SPEAKER", m.type(), m.text()));
-win.on("dialog", (d) => d.accept());
-await win.setViewportSize({ width: 1280, height: 860 }).catch(() => {});
-await win.waitForSelector("#view-signin:not([hidden])");
-await win.fill('#pair-form [name="code"]', "abcd-2344");
-await win.click('#pair-form button[type="submit"]');
-await win.waitForSelector("#pair-error:not([hidden])");
-step(`a wrong code: "${await win.textContent("#pair-error")}"`);
-await win.fill('#pair-form [name="code"]', "abcd-2345");
-await shot(win, "1-signin");
-await win.click('#pair-form button[type="submit"]');
-// With a Dropbox app configured, a new computer first asks where recordings are kept.
-await win.waitForSelector("#view-storage:not([hidden]), #view-home:not([hidden]) [data-join]", { timeout: 20000 });
-if (await win.isVisible("#view-storage")) {
-  step("storage setup: " + (await win.textContent("#storage-list")).replace(/\s+/g, " ").trim());
-  await win.click("#storage-skip");
+async function launch() {
+  const app = await electron.launch({
+    executablePath: path.join(DESK, "node_modules/electron/dist/electron"),
+    args: [DESK, "--no-sandbox"],
+    env: { ...process.env, SONDAGE_USER_DATA: userData, SONDAGE_HOME: home, SONDAGE_FAKE_MEDIA: "1", SONDAGE_SERVER_URL: "http://localhost:3999", SONDAGE_ARCHIVE_DIR: archive, SONDAGE_MIRRORS: [drive, dropbox].join(":"), SONDAGE_TSA_URL: "" },
+  });
+  const win = await app.firstWindow();
+  win.on("pageerror", (e) => console.log("SPEAKER PAGEERROR", e.message));
+  win.on("console", (m) => (m.type() === "error" || process.env.VERBOSE) && !/favicon/.test(m.text()) && console.log("SPEAKER", m.type(), m.text()));
+  await win.setViewportSize({ width: 1280, height: 900 }).catch(() => {});
+  return { app, win };
 }
-await win.waitForSelector("#view-home:not([hidden]) [data-join]", { timeout: 20000 });
-step("home: " + (await win.textContent("#home-card")).replace(/\s+/g, " ").trim());
-const navShown = await win.$$eval("#nav [data-go]", (els) => els.filter((e) => !e.hidden).map((e) => e.textContent.trim()));
-step("nav shows: " + navShown.join(", "));
-if (navShown.join(",") !== "Home,Recording destination,Press Further,Help") fail("the nav should be Home, Recording destination, Press Further, Help");
-if ((await win.textContent("#home-card [data-join]")).trim() !== "Join" || (await win.isDisabled("#home-card [data-join]"))) fail("the home screen should offer Join, switched on");
-if (!/Season episode · Formation/.test(await win.textContent("#home-card"))) fail("the home screen should name the recording");
-await shot(win, "2-home");
-await win.click('#nav [data-go="destinations"]');
-await win.waitForSelector("#view-destinations:not([hidden]) #dest-list li");
-step("Recording destination: " + (await win.$$eval("#dest-list li", (lis) => lis.map((l) => `${l.className === "done" ? "✓" : "…"} ${l.textContent.replace(/\s+/g, " ").trim()}`).join(" | "))));
-if ((await win.$$("#dest-list li.done")).length !== (CLOUD ? 5 : 4)) fail("three places and the Family Liaison should all be ticked");
-await shot(win, "2b-destinations");
-await win.click('#nav [data-go="further"]');
-await win.waitForSelector("#view-further:not([hidden]) .partner");
-step("Press Further: " + (await win.$$eval("#further-list h3", (hs) => hs.map((h) => h.textContent).join(", "))));
-if (await win.$("#view-further button.primary")) fail("Press Further is information only");
-await shot(win, "2c-further");
-await win.click('#nav [data-go="home"]');
-await win.waitForSelector("#view-home:not([hidden]) [data-join]");
+const deckState = (win) => win.$eval("#deck", (d) => d.dataset.state);
+const counter = (win) => win.$eval("#deck-counter", (d) => d.dataset.text);
+const stepNow = (win) => win.$eval("#studio-steps li.now", (l) => l.textContent.replace(/^\d/, "").trim());
 
-// ---------------------------------------------------------------- the Scholar opens the room
+// ---------------------------------------------------------------- sign in, Plug In
+let { app, win } = await launch();
+await win.waitForSelector("#view-signin:not([hidden])");
+await win.fill('#pair-form [name="code"]', "abcd-2345");
+await win.click('#pair-form button[type="submit"]');
+await win.waitForSelector("#view-speaker:not([hidden]) #dest-list li", { timeout: 20000 });
+step(`steps: ${await win.$$eval("#studio-steps li", (l) => l.map((x) => x.textContent.replace(/^\d/, "").trim()).join(" → "))}; now: ${await stepNow(win)}`);
+if ((await stepNow(win)) !== "Plug In") fail("Studio opens at Plug In");
+if (!(await win.isHidden("#nav"))) fail("the Speaker sees four steps and nothing else");
+step("destinations: " + (await win.$$eval("#dest-list li", (lis) => lis.map((l) => l.textContent.replace(/\s+/g, " ").trim()).join(" | "))));
+if ((await win.$$("#dest-list li")).length !== 3) fail("three destinations");
+if (!(await win.isDisabled("#confirm-dest"))) fail("can't confirm until one is the Family Liaison's");
+step("still needed: " + (await win.textContent(".dest-gate")));
+step("cassette: " + (await win.textContent(".cassette-card")).replace(/\s+/g, " ").trim());
+step("stack: " + (await win.textContent("#plug-stack")).replace(/\s+/g, " ").trim());
+await win.check(`[data-liaison="${drive}"]`);
+await win.waitForFunction(() => !document.getElementById("confirm-dest")?.disabled, null, { timeout: 10000 });
+await shot(win, "1-plug-in");
+await win.click("#confirm-dest");
+
+// ---------------------------------------------------------------- Record It
+await win.waitForSelector("#join-interview:not([disabled])", { timeout: 15000 });
+if ((await stepNow(win)) !== "Record It") fail("then Record It");
+step("ready: " + (await win.$$eval("#speaker-body .checklist li", (l) => l.map((x) => `${x.className === "done" ? "✓" : "○"} ${x.textContent.replace(/\s+/g, " ").trim()}`).join(" | "))));
+await shot(win, "2-record-it");
+
 const chrome = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
-const hctx = await chrome.newContext({ viewport: { width: 1360, height: 860 }, permissions: ["microphone", "camera"] });
+const hctx = await chrome.newContext({ viewport: { width: 1360, height: 860 }, permissions: ["microphone"] });
 const hist = await hctx.newPage();
-hist.on("pageerror", (e) => console.log("SCHOLAR PAGEERROR", e.message));
-hist.on("dialog", (d) => d.accept());
+hist.on("pageerror", (e) => console.log("CLS PAGEERROR", e.message));
 await hist.goto("http://localhost:3999/room");
 await hist.waitForFunction(() => document.getElementById("key-status").textContent.startsWith("Your signing key"), null, { timeout: 15000 });
-if (await hist.$("#room-checklist")) fail("the room checklist should be switched off");
 await hist.check("#headphones");
 await hist.waitForFunction(() => !document.getElementById("join").disabled, null, { timeout: 10000 });
 await hist.click("#join");
-step("Scholar is in the room");
+step("the CLS is in the room");
 
-// ---------------------------------------------------------------- Join: nothing records until Record
-const deckState = () => win.$eval("#deck", (d) => d.dataset.state);
-const counter = () => win.$eval("#deck-counter", (d) => d.dataset.text);
-await win.click("#home-card [data-join]");
-await win.waitForSelector("#view-room:not([hidden])", { state: "attached" });
+await win.click("#join-interview");
 await win.waitForFunction(() => !document.getElementById("key-rec").disabled, null, { timeout: 30000 });
-await win.waitForTimeout(2000);
-if ((await deckState()) !== "idle") fail(`nothing should record before the Speaker presses Record (deck: ${await deckState()})`);
-if (await win.isVisible("#end-rec")) fail("there is no Stop");
-await hist.waitForFunction(() => /press Record/.test(document.getElementById("rec-state").textContent), null, { timeout: 15000 });
-step(`connected. Speaker: "${await win.textContent("#room-status")}"; Scholar's page: "${await hist.textContent("#rec-state")}"`);
-if (!(await hist.isHidden("#h-start")) || !(await hist.isHidden("#h-end"))) fail("the Scholar's page has no Start or Stop");
-await shot(win, "3a-ready");
-
+if ((await deckState(win)) !== "idle") fail("nothing records until Record");
+const bars = await win.$$eval("#level-meter i", (b) => b.length);
+await win.waitForTimeout(1500);
+const moving = await win.$$eval("#level-meter i", (b) => b.filter((x) => parseFloat(x.style.height) > 8).length);
+step(`level meter: ${bars} bars, ${moving} showing sound`);
+if (!bars) fail("a level meter");
 await win.click("#key-rec");
 await win.waitForFunction(() => document.getElementById("deck").dataset.state === "recording", null, { timeout: 15000 });
-await hist.waitForFunction(() => /Recording · Side A/.test(document.getElementById("rec-state").textContent), null, { timeout: 15000 });
-step(`the Speaker pressed Record: Side A, counter ${await counter()}`);
-if (!/^00:1[0-5]$/.test(await counter())) fail(`expected a fifteen-second side, saw ${await counter()}`);
+if (!(await win.isVisible("#end-rec")) || (await win.textContent("#end-rec")).trim() !== "Stop") fail("Stop is there while recording");
 if (await win.isVisible("#leave-room")) fail("no Leave while recording");
-await win.waitForTimeout(4000);
+step(`Record: Side A, ${await counter(win)} left`);
+await win.waitForTimeout(3000);
 await shot(win, "3-side-a");
-await shot(hist, "3-scholar");
 
-// ---------------------------------------------------------------- Pause, and Record again
+// Pause, and let it run out: recording carries on by itself.
 await win.click("#pause-rec");
 await win.waitForFunction(() => document.getElementById("deck").dataset.state === "paused", null, { timeout: 10000 });
-await hist.waitForFunction(() => /Paused by Eleanor/.test(document.getElementById("rec-state").textContent), null, { timeout: 10000 });
-const pausedAt = await counter();
-step(`paused at ${pausedAt}. Speaker: "${await win.textContent("#pause-left")}"; Scholar: "${await hist.textContent("#rec-state")}"`);
-await shot(win, "3b-paused");
-await win.waitForTimeout(3000);
-if ((await counter()) !== pausedAt) fail("the counter should hold still while paused");
-await win.click("#key-rec");
-await win.waitForFunction(() => document.getElementById("deck").dataset.state === "recording", null, { timeout: 10000 });
-step(`Record again: Side A carries on from ${await counter()}`);
+const pausedAt = await counter(win);
+step(`paused at ${pausedAt}: "${await win.textContent("#pause-left")}"`);
+await shot(win, "4-paused");
+await win.waitForFunction(() => document.getElementById("deck").dataset.state === "recording", null, { timeout: 15000 });
+step(`the pause ran out; recording again from ${await counter(win)}`);
+// Side A stops by itself; the pause between sides runs out; Side B starts by itself.
+await win.waitForFunction(() => document.getElementById("deck").dataset.state === "break", null, { timeout: 30000 });
+step(`end of Side A: "${await win.textContent("#room-status")}" / "${await win.textContent("#pause-left")}"`);
+await shot(win, "5-between-sides");
+await win.waitForFunction(() => document.getElementById("deck").dataset.state === "recording" && document.getElementById("cassette-side").textContent === "B", null, { timeout: 20000 });
+step("Side B started by itself");
+// Stop asks first.
+await win.click("#end-rec");
+await win.waitForSelector("#stop-confirm:not([hidden])");
+step(`Stop asks: "${(await win.textContent("#stop-confirm")).replace(/\s+/g, " ").trim()}"`);
+await shot(win, "6-stop-asks");
+await win.click("#stop-no");
+if ((await deckState(win)) !== "recording") fail("Keep recording keeps recording");
 
-// ---------------------------------------------------------------- Side A stops by itself; a break
-await win.waitForFunction(() => document.getElementById("deck").dataset.state === "break", null, { timeout: 40000 });
-step(`end of Side A: "${await win.textContent("#room-status")}"`);
-if ((await win.textContent("#start-rec")).trim() !== "Record Side B") fail("the Speaker should be offered Record Side B");
-await shot(win, "4-break");
-await win.waitForTimeout(3000); // the break: nothing is recorded
-
-await win.click("#start-rec");
-await win.waitForFunction(() => document.getElementById("deck").dataset.state === "recording", null, { timeout: 20000 });
-await win.waitForTimeout(800);
-if ((await win.textContent("#cassette-side")) !== "B") fail("the cassette should show Side B");
-await hist.waitForFunction(() => /Side B/.test(document.getElementById("rec-state").textContent), null, { timeout: 15000 });
-step(`Side B recording; counter ${await counter()}`);
-await win.waitForTimeout(3000);
-await shot(win, "5-side-b");
-
-// ---------------------------------------------------------------- Side B stops by itself, and it's filed away
-await win.waitForFunction(() => !document.getElementById("archive-scroll").hidden || /Filed away|We need a little help/.test(document.getElementById("seal-title").textContent), null, { timeout: 60000 });
-await shot(win, "5b-filing");
-await win.waitForFunction(() => /Filed away|We need a little help/.test(document.getElementById("seal-title").textContent), null, { timeout: 120000 });
+// ---------------------------------------------------------------- File Away
+await win.waitForFunction(() => document.body.dataset.view === "seal", null, { timeout: 40000 });
+if ((await stepNow(win)) !== "File Away") fail("the recorder stopping hands the Speaker to File Away");
+await win.waitForFunction(() => /^Saved\.|We need a little help|Not every copy/.test(document.getElementById("seal-title").textContent), null, { timeout: 180000 });
+await win.waitForTimeout(1300);
+await shot(win, "7-filed");
 const err = await win.$eval("#seal-error", (e) => (e.hidden ? null : e.textContent));
-await shot(win, "6-filed");
 if (err) fail("filing failed: " + err);
-step("filed: " + (await win.textContent("#seal-title")) + " " + (await win.textContent("#seal-lede")));
-step("steps: " + (await win.$$eval("#seal-steps li", (lis) => lis.map((l) => `${l.dataset.label} [${l.className}] ${l.querySelector(".say").textContent}`).join(" | "))));
-if ((await win.$$("#seal-steps li.done")).length !== 5) fail("every File Away step should be done");
+step("File Away: " + (await win.textContent("#seal-title")) + " " + (await win.textContent("#seal-lede")));
+step("steps: " + (await win.$$eval("#seal-steps li", (lis) => lis.map((l) => `${l.dataset.label} [${l.className}]`).join(" | "))));
+if ((await win.$$("#seal-steps li.done")).length !== 6) fail("every step, and every destination, done");
+step("stack: " + (await win.textContent("#seal-stack")).replace(/\s+/g, " ").trim());
 
-// ---------------------------------------------------------------- the files
-const objectDir = path.join(archive, "sondage-archive/2027-ruiz-eleanor");
-const dir = path.join(objectDir, "v1/content/03-sittings/formation");
-const today = new Date();
-const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-const base = `2027-ruiz-eleanor_formation`;
+// ---------------------------------------------------------------- what's in the archive
+const objectDir = path.join(archive, "sondage-archive/aip", `${now.getFullYear()}-ruiz-eleanor_season`);
+const base = `${now.getFullYear()}-ruiz-eleanor_season-formation_sitting-01`;
+const content = path.join(objectDir, "v1/content");
 const list = (d) => fs.readdirSync(d, { recursive: true }).filter((f) => fs.statSync(path.join(d, f)).isFile()).sort();
-const files = list(dir);
-step("filed: " + path.relative(path.join(OUT, "sitting-desktop"), dir) + "/\n    " + files.map((f) => `${f} (${(fs.statSync(path.join(dir, f)).size / 1e6).toFixed(1)} MB)`).join("\n    "));
-const expected = [
-  `raw/${base}_archival-side-a_${day}.wav`, `raw/${base}_archival-side-b_${day}.wav`,
-  `${base}_record-ready-side-a_${day}.wav`, `${base}_record-ready-side-b_${day}.wav`,
-  `${base}_sitting-record_${day}.json`, `${base}_premis_${day}.xml`,
-];
-for (const f of expected) if (!files.includes(f)) fail(`missing ${f}`);
-if (files.some((f) => /\.webm$/.test(f))) fail("no video in the first version");
-if (files.some((f) => !/^[a-z0-9_./-]+$/.test(f))) fail("names must be lowercase, hyphens and underscores");
-
-const record = JSON.parse(fs.readFileSync(path.join(dir, `${base}_sitting-record_${day}.json`), "utf8"));
-if (record.type !== "Season episode" || record.recording !== "formation" || record.ended.reason !== "completed") fail("the record should say what this is and that it was completed");
-for (const [i, side] of record.sides.entries()) {
-  const wav = fs.readFileSync(path.join(dir, side.archival.file));
-  if (sha512(path.join(dir, side.archival.file)) !== side.archival.sha512) fail(`${side.side}: the record's SHA-512 doesn't match the archival file`);
-  const fmt = wav.readUInt16LE(20), channels = wav.readUInt16LE(22), rate = wav.readUInt32LE(24), bits = wav.readUInt16LE(34);
-  const dataBytes = wav.readUInt32LE(54);
-  const samples = new Float32Array(wav.buffer.slice(wav.byteOffset + 58, wav.byteOffset + 58 + dataBytes));
-  const rms = (ch) => { let s = 0, n = 0; for (let k = ch; k < samples.length; k += 2) { s += samples[k] * samples[k]; n++; } return Math.sqrt(s / n); };
-  const seconds = samples.length / 2 / rate;
-  step(`${side.side} archival: ${fmt === 3 ? "float" : fmt}, ${bits}-bit, ${channels} channels, ${rate} Hz, ${seconds.toFixed(1)}s; left (Speaker) RMS ${rms(0).toFixed(4)}, right (Scholar) RMS ${rms(1).toFixed(4)}`);
-  if (fmt !== 3 || bits !== 32 || channels !== 2) fail("the archival file should be 32-bit float, two channels");
-  if (!(rms(0) > 0.001 && rms(1) > 0.001)) fail(`both voices should be on ${side.side}`);
-  if (seconds < 13 || seconds > 17) fail(`${side.side} should be about fifteen seconds (pauses not recorded), was ${seconds}`);
-  if (side.side !== `Side ${"AB"[i]}`) fail("sides out of order");
-  const ready = fs.readFileSync(path.join(dir, side.record_ready.file));
-  if (sha512(path.join(dir, side.record_ready.file)) !== side.record_ready.sha512) fail("the record-ready SHA-512 doesn't match");
-  const rr = { fmt: ready.readUInt16LE(20), ch: ready.readUInt16LE(22), rate: ready.readUInt32LE(24), bits: ready.readUInt16LE(34), secs: ready.readUInt32LE(40) / 6 / ready.readUInt32LE(24) };
-  step(`${side.side} record-ready: PCM ${rr.bits}-bit, ${rr.ch} channels, ${rr.rate} Hz, ${rr.secs.toFixed(2)}s, raised ${side.record_ready.gain_db} dB`);
-  if (rr.fmt !== 1 || rr.bits !== 24 || rr.ch !== 2 || rr.rate !== 44100) fail("the record-ready file should be 24-bit stereo at 44.1 kHz");
-  if (Math.abs(rr.secs - seconds) > 0.01) fail("the record-ready file should be as long as the side");
+const files = list(content);
+step("filed in " + path.relative(OUT, content) + "/\n    " + files.map((f) => `${f} (${(fs.statSync(path.join(content, f)).size / 1e3).toFixed(0)} kB)`).join("\n    "));
+const want = [`02-audio/${base}_raw-side-a_${today}.wav`, `02-audio/${base}_raw-side-b_${today}.wav`, `02-audio/${base}_mix-side-a_${today}.wav`, `02-audio/${base}_mix-side-b_${today}.wav`,
+  `03-records/${base}_sitting-record_${today}.json`, `03-records/${base}_premis_${today}.xml`, `03-records/${base}_metadata_${today}.json`, `03-records/${base}_audio-report_${today}.json`,
+  `01-documentation/${base}_technical-manifest_${today}.pdf`, `01-documentation/${base}_sondage-manifest_${today}.txt`];
+for (const f of want) if (!files.includes(f)) fail(`missing ${f}`);
+for (const f of files) if (!/^[a-z0-9_.\-/]+$/.test(f)) fail(`not lowercase letters, digits, hyphens and underscores: ${f}`);
+const record = JSON.parse(fs.readFileSync(path.join(content, want[4]), "utf8"));
+step(`record: ${record.type} · ${record.episode}, Sitting ${record.sitting}, ${record.duration_seconds}s, ended: ${record.ended.what_happened}; pauses: ${record.pauses.map((p) => `${p.side} (${p.how})`).join("; ")}`);
+if (record.ended.reason !== "completed" || record.pauses.length < 2) fail("the record should show how it ended and both pauses");
+for (const side of record.sides) {
+  for (const which of ["raw", "mix"]) {
+    const f = path.join(content, side[which].file);
+    const buf = fs.readFileSync(f);
+    if (sha512(f) !== side[which].sha512) fail(`${side[which].file}: SHA-512 differs from the record`);
+    const fmt = buf.readUInt16LE(buf.indexOf("fmt ") + 8), ch = buf.readUInt16LE(buf.indexOf("fmt ") + 10), rate = buf.readUInt32LE(buf.indexOf("fmt ") + 12), bits = buf.readUInt16LE(buf.indexOf("fmt ") + 22);
+    step(`${side.side} ${which}: ${buf.toString("ascii", 12, 16)} chunk, PCM ${bits}-bit, ${ch} ch, ${rate} Hz; bext says "${buf.toString("ascii", 20, 120).replace(/\0.*$/s, "")}"`);
+    if (buf.toString("ascii", 12, 16) !== "bext" || fmt !== 1 || bits !== 24 || rate !== 48000 || ch !== 2) fail("Broadcast WAVE, 24-bit, 48 kHz, two channels");
+  }
+  if (side.duration_seconds < 13 || side.duration_seconds > 17) fail(`${side.side} should be about 15 s of recording (pauses aren't on it), was ${side.duration_seconds}`);
 }
-// OAIS: the archive is an OCFL object; every file checks out.
+const meta = JSON.parse(fs.readFileSync(path.join(content, want[6]), "utf8"));
+step(`metadata: born ${meta.speaker.date_of_birth}, in ${meta.speaker.location_during_interview}; CLS ${meta.cls.name} ${meta.cls.certification_number} ${meta.cls.degrees}; conducted ${meta.conducted.started_at}`);
+if (!fs.readFileSync(path.join(content, want[8])).subarray(0, 5).equals(Buffer.from("%PDF-"))) fail("the technical manifest PDF");
 const inv = JSON.parse(fs.readFileSync(path.join(objectDir, "inventory.json"), "utf8"));
-if (fs.readFileSync(path.join(archive, "sondage-archive/0=ocfl_1.1"), "utf8") !== "ocfl_1.1\n") fail("the archive should be an OCFL storage root");
-if (inv.head !== "v1" || inv.digestAlgorithm !== "sha512") fail("expected version v1, SHA-512");
-let checked = 0;
-for (const [digest, paths] of Object.entries(inv.manifest)) for (const p of paths) {
-  if (sha512(path.join(objectDir, p)) !== digest) fail(`${p} doesn't match the inventory`);
-  checked++;
+for (const [d, ps] of Object.entries(inv.manifest)) for (const p of ps) if (sha512(path.join(objectDir, p)) !== d) fail(`${p} doesn't match the inventory`);
+for (const m of [drive, dropbox]) {
+  const copy = path.join(m, "sondage-archive/aip", path.basename(objectDir));
+  if (!fs.readFileSync(path.join(copy, "inventory.json")).equals(fs.readFileSync(path.join(objectDir, "inventory.json")))) fail(`${m}: inventory differs`);
+  for (const [d, ps] of Object.entries(inv.manifest)) for (const p of ps) if (sha512(path.join(copy, p)) !== d) fail(`${m}: ${p} differs`);
+  if (fs.existsSync(path.join(m, "sondage-archive/sip"))) fail("sip/ is never copied");
 }
-const premis = fs.readFileSync(path.join(dir, `${base}_premis_${day}.xml`), "utf8");
-for (const want of ["<premis:eventType>capture</premis:eventType>", "<premis:eventType>ingestion</premis:eventType>", "fmt/142", "Eleanor Ruiz", "Dr. Samuel Reyes", "version v1"]) if (!premis.includes(want)) fail(`the preservation record should mention ${want}`);
-step(`archive: OCFL object 2027-ruiz-eleanor, ${inv.head}, ${checked} files, all match the inventory`);
-// Every other place on the Recording destination holds the same archive.
-for (const m of mirrors) {
-  const copy = path.join(m, "sondage-archive/2027-ruiz-eleanor");
-  if (!fs.readFileSync(path.join(copy, "inventory.json")).equals(fs.readFileSync(path.join(objectDir, "inventory.json")))) fail(`${m}: the copy's inventory differs`);
-  for (const [digest, paths] of Object.entries(inv.manifest)) for (const p of paths) if (sha512(path.join(copy, p)) !== digest) fail(`${m}: ${p} differs`);
-  step(`copy in ${path.relative(OUT, m)}: identical, ${checked} files checked`);
-}
-
-if (CLOUD) {
-  // The cloud copy mirrors the archive exactly, inventory included.
-  const cloudObject = path.join(OUT, "dropbox/vault/sondage-archive/2027-ruiz-eleanor");
-  for (const [digest, paths] of Object.entries(inv.manifest)) for (const p of paths) {
-    const f = path.join(cloudObject, p);
-    if (!fs.existsSync(f) || sha512(f) !== digest) fail(`the cloud copy of ${p} is missing or different`);
-  }
-  for (const f of ["inventory.json", "inventory.json.sha512", "0=ocfl_object_1.1", "v1/inventory.json"]) {
-    if (!fs.readFileSync(path.join(cloudObject, f)).equals(fs.readFileSync(path.join(objectDir, f)))) fail(`the cloud's ${f} differs`);
-  }
-  step(`cloud copy: the whole archive mirrored in Dropbox (${checked} files and the inventory)`);
-}
-
-// The pause between sides isn't recorded.
-const gap = (new Date(record.sides[1].started_at) - new Date(record.sides[0].ended_at)) / 1000;
-if (gap < 2) fail(`expected a pause between the sides, saw ${gap}s`);
-step(`pause between sides: ${gap.toFixed(1)}s, not recorded`);
-
-// Nothing left behind but the filed copies.
-const staging = path.join(userData, "staging");
-const left = fs.existsSync(staging) ? fs.readdirSync(staging) : [];
-if (left.length) fail(`staging wasn't cleaned up: ${left}`);
-
-// ---------------------------------------------------------------- the server, and the Scholar's copy
-const reported = await server("/test/sittings");
-if (reported.sittings.length !== 1) fail(`expected one recording reported for the email, got ${reported.sittings.length}`);
-step(`server told (for the confirming email): ${reported.sittings[0].started_at} to ${reported.sittings[0].ended_at}`);
-const { reports, meeting: mt } = await server("/test/reports");
-if (!mt.recording_started_at) fail("the first Record should have told Sondage (the credit is spent)");
-if (reports.length !== 1) fail("the audio report should have gone to Sondage");
-const rep = reports[0].report;
-step(`audio report for the LSP: ${rep.verdict}; ` + rep.sides.map((s) => `${s.side} ${s.verdict} (${s.checks.map((c) => `${c.check}: ${c.status}`).join(", ")})`).join("; "));
-
-await hist.waitForSelector("#done:not([hidden])", { timeout: 20000 });
-step("Scholar's page: " + (await hist.textContent("#done h1")) + " " + (await hist.textContent("#done .lede")));
-const leftover = await hist.evaluate(async () => {
-  const root = await navigator.storage.getDirectory();
-  const names = [];
-  for await (const [name] of root.entries()) names.push(name);
-  return names;
-});
-if (leftover.length) fail(`the Scholar's browser still holds: ${leftover}`);
-step("the Scholar's browser holds nothing");
-await shot(hist, "7-scholar-done");
-
+if (fs.existsSync(path.join(archive, "sondage-archive/sip")) && list(path.join(archive, "sondage-archive/sip")).length) fail("staging should be cleared once every destination passed");
+step(`archive: OCFL ${path.basename(objectDir)} ${inv.head}, ${Object.keys(inv.manifest).length} files; identical in both cloud folders; staging cleared`);
+const st = await server("/test/studio");
+const used = st.cassettes.find((c) => c.kind === "season");
+step(`Sondage: ${used.label} ${used.status}; emails: ${st.emails.map((e) => `${e.subject} → ${e.to}${e.cc ? ` (cc ${e.cc})` : ""}`).join("; ")}`);
+if (used.status !== "filed" || !st.emails.some((e) => e.subject === "Your recording is filed" && e.cc)) fail("Sondage should be told, and email the Speaker and the Family Liaison");
 await chrome.close();
 
-// ---------------------------------------------------------------- the LSP confirms; the archive keeps their word
-await server("/test/lsp", { method: "POST", body: JSON.stringify({ meeting: 1, status: "confirmed" }) });
+// ---------------------------------------------------------------- Unplug
 await win.click("#seal-home");
-await win.waitForSelector("#view-home:not([hidden]) .tape-stack");
-for (let i = 0; i < 40 && !(await server("/test/reports")).meeting.lsp_filed; i++) await win.waitForTimeout(250);
-const inv2 = JSON.parse(fs.readFileSync(path.join(objectDir, "inventory.json"), "utf8"));
-const lspFile = Object.values(inv2.versions.v2?.state || {}).flat().find((l) => /_lsp-confirmation_/.test(l));
-if (inv2.head !== "v2" || !lspFile) fail("the LSP's confirmation should be filed as v2");
-const lsp = JSON.parse(fs.readFileSync(path.join(objectDir, inv2.manifest[Object.entries(inv2.versions.v2.state).find(([, ls]) => ls.includes(lspFile))[0]][0]), "utf8"));
-step(`LSP confirmation filed in ${inv2.head}: ${lspFile} (${lsp.status}, ${lsp.lsp.name} ${lsp.lsp.certification_number})`);
-for (const m of mirrors) if (JSON.parse(fs.readFileSync(path.join(m, "sondage-archive/2027-ruiz-eleanor/inventory.json"), "utf8")).head !== "v2") fail(`${m} should have v2 too`);
-await win.click('#nav [data-go="home"]');
-await win.waitForSelector("#view-home:not([hidden]) .tape-stack");
-step("home afterwards: " + (await win.textContent("#home-card")).replace(/\s+/g, " ").trim());
-await shot(win, "8-home-after");
+await win.waitForSelector("#unplug-now");
+if ((await stepNow(win)) !== "Unplug") fail("then Unplug");
+await shot(win, "8-unplug");
+const closed = new Promise((r) => app.process().once("exit", r));
+await win.click("#unplug-now");
+await Promise.race([closed, new Promise((_, rej) => setTimeout(() => rej(new Error("Unplug should close Studio")), 10000))]);
+step("Unplug closed Studio");
 
-// ---------------------------------------------------------------- on their own: a private addendum, left paused
-await win.click("[data-solo]");
-await win.waitForFunction(() => document.body.dataset.view === "room" || document.querySelector("#home-card .problem"), null, { timeout: 20000 });
-if (await win.$("#home-card .problem")) fail("recording on your own didn't start: " + (await win.textContent("#home-card .problem")));
+// ---------------------------------------------------------------- a Solo addendum, stopped early
+({ app, win } = await launch());
+await win.waitForSelector("#view-speaker:not([hidden]) #confirm-dest:not([disabled])", { timeout: 20000 });
+step("opened again: " + (await win.textContent("#plug-stack")).replace(/\s+/g, " ").trim());
+await win.click("#confirm-dest");
+await win.waitForSelector("#start-solo:not([disabled])", { timeout: 15000 });
+await win.click("#start-solo");
 await win.waitForFunction(() => !document.getElementById("key-rec").disabled, null, { timeout: 15000 });
-step(`on their own: "${await win.$eval("#stage", (s) => s.dataset.solo)}"`);
 await win.click("#key-rec");
 await win.waitForFunction(() => document.getElementById("deck").dataset.state === "recording", null, { timeout: 10000 });
-await win.waitForTimeout(4000);
+await win.waitForTimeout(3000);
 await shot(win, "9-solo");
-await win.click("#pause-rec");
-await win.waitForFunction(() => document.getElementById("deck").dataset.state === "paused", null, { timeout: 10000 });
-step(`paused, and not coming back: "${await win.textContent("#pause-left")}"`);
-await win.waitForFunction(() => document.body.dataset.view === "seal" && /Filed away|We need a little help/.test(document.getElementById("seal-title").textContent), null, { timeout: 90000 });
-await shot(win, "10-solo-filed");
+await win.click("#end-rec");
+await win.click("#stop-yes");
+await win.waitForFunction(() => /^Saved\.|We need a little help|Not every copy/.test(document.getElementById("seal-title").textContent), null, { timeout: 120000 });
 const err2 = await win.$eval("#seal-error", (e) => (e.hidden ? null : e.textContent));
-if (err2) fail("filing the addendum failed: " + err2);
-step("filed: " + (await win.textContent("#seal-title")) + " " + (await win.textContent("#seal-lede")));
-const inv3 = JSON.parse(fs.readFileSync(path.join(objectDir, "inventory.json"), "utf8"));
-const addDir = path.join(objectDir, inv3.head, "content/03-sittings/addendum-01");
-const addRecord = JSON.parse(fs.readFileSync(path.join(addDir, list(addDir).find((f) => /sitting-record/.test(f))), "utf8"));
-const arch = fs.readFileSync(path.join(addDir, addRecord.sides[0].archival.file));
-step(`addendum: ${inv3.head}, ${addRecord.type}, ${addRecord.sides.length} side, ${arch.readUInt16LE(22)} channel, ${addRecord.duration_seconds}s; ended: ${addRecord.ended.what_happened}`);
-if (addRecord.type !== "Private addendum" || arch.readUInt16LE(22) !== 1 || !addRecord.ended.unfinished) fail("the addendum should be one channel, filed as an unfinished cassette");
-if ((await server("/test/sittings")).sittings.at(-1).ended_reason !== "paused_too_long") fail("Sondage should be told it ended on a pause");
-
+if (err2) fail("filing the Solo addendum failed: " + err2);
+const soloDir = path.join(archive, "sondage-archive/aip", `${now.getFullYear()}-ruiz-eleanor_solo/v1/content`);
+const soloFiles = list(soloDir);
+const soloRec = JSON.parse(fs.readFileSync(path.join(soloDir, soloFiles.find((f) => /sitting-record/.test(f))), "utf8"));
+const soloRaw = fs.readFileSync(path.join(soloDir, soloRec.sides[0].raw.file));
+const soloManifest = fs.readFileSync(path.join(soloDir, soloFiles.find((f) => /sondage-manifest/.test(f))), "utf8");
+step(`Solo addendum: ${soloRec.type}, ${soloRaw.readUInt16LE(soloRaw.indexOf("fmt ") + 10)} channel, ${soloRec.duration_seconds}s; ${soloRec.ended.what_happened}; manifest explains it: ${/THIS IS A SOLO ADDENDUM/.test(soloManifest)}`);
+if (soloRaw.readUInt16LE(soloRaw.indexOf("fmt ") + 10) !== 1 || soloRec.ended.reason !== "stopped_early" || !/SOLO ADDENDUM/.test(soloManifest)) fail("one channel, stopped early, explained in its manifest");
+await shot(win, "10-solo-filed");
 await app.close();
 step("done");

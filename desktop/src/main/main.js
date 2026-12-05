@@ -151,7 +151,7 @@ async function api(method, pathname, body) {
 handle("auth:signIn", async ({ serverUrl, email, password }) => {
   if (serverUrl) store.writeConfig({ serverUrl: serverUrl.replace(/\/+$/, "") });
   const data = await api("POST", "/api/v1/session", { email, password, client: `Sondage desktop ${app.getVersion()}` });
-  if (!["fellow", "heir"].includes(data.user.role)) throw new Error("The desktop app is for the Fellow. Historians and admins use the web app.");
+  if (!["fellow", "heir", "historian"].includes(data.user.role)) throw new Error("Sondage Studio is for Speakers and Certified Legacy Scholars.");
   store.writeSecret("auth", { token: data.token, user: data.user });
   return data.user;
 });
@@ -651,7 +651,7 @@ app.whenReady().then(() => {
 // The simplest cloud copy: file Sittings inside a folder that Google Drive (or
 // Dropbox, OneDrive, iCloud Drive) already keeps in step. Their app uploads it.
 
-const syncFolders = () => detectSyncFolders({ home: app.getPath("home") });
+const syncFolders = () => detectSyncFolders({ home: process.env.SONDAGE_HOME || app.getPath("home") });
 function syncedBy(dir) {
   const f = syncedFolder(dir, syncFolders());
   return f ? { kind: f.kind, label: f.label, path: f.path } : null;
@@ -660,7 +660,7 @@ handle("folder:status", () => {
   const { archiveDir, mirrors = [], mirrorStatus = {}, destinationsConfirmedAt = null } = store.config();
   const folders = syncFolders();
   const primary = { path: archiveDir, label: destinationLabel(archiveDir), kind: storageKind(archiveDir, folders), reachable: !!archiveDir && fs.existsSync(archiveDir), primary: true, synced: syncedBy(archiveDir) };
-  const rest = mirrors.map((m) => ({ ...m, kind: storageKind(m.path, folders), reachable: fs.existsSync(m.path), synced: syncedBy(m.path), last: mirrorStatus[m.path] || null }));
+  const rest = mirrors.map((m) => ({ ...m, label: syncedBy(m.path)?.label || m.label, kind: storageKind(m.path, folders), reachable: fs.existsSync(m.path), synced: syncedBy(m.path), last: mirrorStatus[m.path] || null }));
   return { archiveDir, synced: primary.synced, options: folders, chosen: !!store.config().folderChosen, destinations: [primary, ...rest], mirrors: rest, confirmedAt: destinationsConfirmedAt };
 });
 // The Speaker confirms their destinations before each recording.
